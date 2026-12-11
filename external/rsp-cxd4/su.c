@@ -1960,45 +1960,43 @@ PROFILE_MODE void COP2(u32 inst)
 NOINLINE void run_task(void)
 {
     register u32 PC;
+    struct { u32 pc, opcode, target, words, data; } trace[128] = {0};
     unsigned int steps = 0;
-    u32 trace_pc[32];
-    u32 trace_inst[32];
+    static int reported = 0;
+    u32 instruction_pc;
 
     PC = FIT_IMEM(GET_RCP_REG(SP_PC_REG));
     for (;;) {
-        inst_word = *(pi32)(IMEM + FIT_IMEM(PC));
-        trace_pc[steps % 32] = FIT_IMEM(PC);
-        trace_inst[steps % 32] = inst_word;
-        ++steps;
-        if (steps == 16777216) {
-            char line[256];
-            unsigned int i;
-            snprintf(line, sizeof line,
-                     "RSP polling: SP status=%08x sem=%08x DP status=%08x DP current=%08x DP end=%08x DP clock=%08x DMA busy=%08x DMA full=%08x",
-                     (unsigned)*CR[4], (unsigned)*CR[7], (unsigned)*CR[11], (unsigned)*CR[10],
-                     (unsigned)*CR[9], (unsigned)*CR[12], (unsigned)*CR[6], (unsigned)*CR[5]);
-            message(line);
-            for (i = 0; i < 32; ++i) {
-                snprintf(line, sizeof line, "RSP trace PC=%03x encoding=%08x",
-                         (unsigned)trace_pc[i], (unsigned)trace_inst[i]);
-                message(line);
-            }
-            snprintf(line, sizeof line, "RSP DMA: type=%08x mem=%08x dram=%08x rd=%08x wr=%08x maxmem=%08x",
-                     (unsigned)*(pi32)(DMEM + 0xFC0), (unsigned)*CR[0], (unsigned)*CR[1],
-                     (unsigned)*CR[2], (unsigned)*CR[3], (unsigned)su_max_address);
-            message(line);
-            for (i = 0; i < 8; ++i) {
-                snprintf(line, sizeof line, "RSP regs %u: %08x %08x %08x %08x", i * 4,
-                         (unsigned)SR[i * 4], (unsigned)SR[i * 4 + 1],
-                         (unsigned)SR[i * 4 + 2], (unsigned)SR[i * 4 + 3]);
-                message(line);
-            }
-
-        }
+        instruction_pc = FIT_IMEM(PC);
+        inst_word = *(pi32)(IMEM + instruction_pc);
 #ifdef EMULATE_STATIC_PC
         PC = (PC + 0x004);
 EX:
 #endif
+        const unsigned int index = steps % 128u;
+        trace[index].pc = instruction_pc;
+        trace[index].opcode = inst_word;
+        trace[index].target = SR[2];
+        trace[index].words = SR[25];
+        trace[index].data = SR[27];
+        ++steps;
+        if (!reported && instruction_pc == 0x3a0 && inst_word == 0x00400008 && SR[2] == 0) {
+            char line[256];
+            unsigned int i, cursor = steps % 128u;
+            reported = 1;
+            snprintf(line, sizeof line, "RSP first zero dispatch: task type=%08x ucode=%08x ucode_data=%08x data=%08x data_size=%08x",
+                     (unsigned)*(pi32)(DMEM + 0xfc0), (unsigned)*(pi32)(DMEM + 0xfd0),
+                     (unsigned)*(pi32)(DMEM + 0xfd8), (unsigned)*(pi32)(DMEM + 0xff0),
+                     (unsigned)*(pi32)(DMEM + 0xff4));
+            message(line);
+            for (i = 0; i < 128; ++i) {
+                const unsigned int row = (cursor + i) % 128u;
+                snprintf(line, sizeof line, "RSP before dispatch: PC=%03x opcode=%08x r2=%08x r25=%08x r27=%08x",
+                         (unsigned)trace[row].pc, (unsigned)trace[row].opcode, (unsigned)trace[row].target,
+                         (unsigned)trace[row].words, (unsigned)trace[row].data);
+                message(line);
+            }
+        }
 #ifdef SP_EXECUTE_LOG
         step_SP_commands(inst_word);
 #endif
@@ -2120,7 +2118,8 @@ EX:
 #else
         continue;
 set_branch_delay:
-        inst_word = *(pi32)(IMEM + FIT_IMEM(PC));
+        instruction_pc = FIT_IMEM(PC);
+        inst_word = *(pi32)(IMEM + instruction_pc);
         PC = FIT_IMEM(temp_PC);
         goto EX;
 #endif
