@@ -163,6 +163,8 @@ void write_vi_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
 void vi_vertical_interrupt_event(void* opaque)
 {
     struct vi_controller* vi = (struct vi_controller*)opaque;
+    if (g_RealityTestVI != NULL)
+        g_RealityTestVI(vi->dp->do_on_unfreeze, vi->dp->dpc_regs[DPC_STATUS_REG], vi->mi->regs[MI_INTR_REG]);
     if (vi->dp->do_on_unfreeze & DELAY_DP_INT)
         vi->dp->do_on_unfreeze |= DELAY_UPDATESCREEN;
     else

@@ -52,6 +52,7 @@ extern struct device g_dev;
 extern m64p_media_loader g_media_loader;
 
 extern m64p_frame_callback g_FrameCallback;
+extern void (*g_RealityTestVI)(unsigned int, unsigned int, unsigned int);
 
 extern int g_gs_vi_counter;
 

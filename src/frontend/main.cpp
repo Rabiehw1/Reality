@@ -370,27 +370,31 @@ bool write_png(const fs::path &path, const std::vector<uint8_t> &rgb_bottom_up, 
 void dump_frame(unsigned frame);
 int g_pending_dump = -1;
 
+void actual_vi(unsigned flags, unsigned dp_status, unsigned mi_interrupts)
+{
+ const unsigned vi = g_frame++;
+ if (vi % 300 == 0)
+  logf("test VI %u, delayed DP mask 0x%x, DP status 0x%x, MI interrupts 0x%x", vi, flags, dp_status, mi_interrupts);
+ if (g_test.frames && vi >= g_test.frames)
+  CoreDoCommand(M64CMD_STOP, 0, nullptr);
+ if (g_scripted_input)
+ {
+  unsigned value = 0;
+  for (const auto &p : g_test.presses)
+   if (vi >= p.frame && vi < p.frame + p.length)
+    value |= p.value;
+  g_scripted_input(std::getenv("REALITY_TEST_PORT2") ? 1 : 0, value);
+ }
+}
+
 int vi_hook(unsigned vi)
 {
-	g_frame = vi + 1;
+	// The independent core callback tracks actual vertical interrupts.
 	// The picture asked for at the previous VI has been read back by now.
 	if (g_pending_dump >= 0)
 	{
 		dump_frame(unsigned(g_pending_dump));
 		g_pending_dump = -1;
-	}
-	if (g_test.frames && vi >= g_test.frames)
-	{
-		CoreDoCommand(M64CMD_STOP, 0, nullptr);
-		return 0;
-	}
-	if (g_scripted_input)
-	{
-		unsigned value = 0;
-		for (const auto &p : g_test.presses)
-			if (vi >= p.frame && vi < p.frame + p.length)
-				value |= p.value;
-		g_scripted_input(0, value);
 	}
 	const bool want = !g_test.dump_dir.empty() && vi % g_test.dump_every == 0;
 	if (want)
@@ -636,6 +640,7 @@ int main(int argc, char **argv)
 		g_read_screen = (ReadScreenFn)get_proc(plugins[0].handle, "ReadScreen2");
 		if (!g_test.presses.empty())
 			g_scripted_input = (ScriptedInputFn)get_proc(plugins[2].handle, "RealitySetScriptedInput");
+		CoreDoCommand(M64CMD_REALITY_TEST_VI, 0, reinterpret_cast<void *>(&actual_vi));
 		using SetHookFn = void (*)(int (*)(unsigned));
 		if (auto set_hook = (SetHookFn)get_proc(plugins[0].handle, "RealitySetVIHook"))
 			set_hook(&vi_hook);
