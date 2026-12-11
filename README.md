@@ -50,7 +50,7 @@ lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 | `Input-Reality` | `Port1`-`Port4`: `auto`, `controller-pak`, `rumble-pak`, `no-pak` or `disconnected`; `Deadzone` |
 | `Input-Reality-Port1`-`4` | `A`, `B`, `Z`, `Start`, `L`, `R`, `DUp`/`DDown`/`DLeft`/`DRight`, `CUp`/`CDown`/`CLeft`/`CRight`: an SDL controller button (`a`, `b`, `x`, `y`, `start`, `leftshoulder`, `rightshoulder`, `dpup`, ...), `lefttrigger`, `righttrigger` or `none` |
 
-`auto` prefers a Controller Pak when the game database reports support for saves. It selects a Rumble Pak when a game supports rumble without a Controller Pak. Each connected controller takes the next free port.
+`auto` prefers a Controller Pak when the game database indicates it is the save medium. If the cartridge provides its own storage and rumble is supported, it selects a Rumble Pak. Each connected controller takes the next free port.
 
 ### Controls
 
