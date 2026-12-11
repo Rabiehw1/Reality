@@ -1960,7 +1960,7 @@ PROFILE_MODE void COP2(u32 inst)
 NOINLINE void run_task(void)
 {
     register u32 PC;
-    struct { u32 pc, opcode, target, words, data; } trace[128] = {0};
+    struct { u32 pc, opcode, target, words, data, source, offset, read_len, stack; } trace[128] = {0};
     unsigned int steps = 0;
     static int reported = 0;
     u32 instruction_pc;
@@ -1979,6 +1979,10 @@ EX:
         trace[index].target = SR[2];
         trace[index].words = SR[25];
         trace[index].data = SR[27];
+        trace[index].source = SR[19];
+        trace[index].offset = GET_RCP_REG(SP_DRAM_ADDR_REG);
+        trace[index].read_len = GET_RCP_REG(SP_RD_LEN_REG);
+        trace[index].stack = SR[28];
         ++steps;
         if (!reported && instruction_pc == 0x3a0 && inst_word == 0x00400008 && SR[2] == 0) {
             char line[256];
@@ -1989,11 +1993,17 @@ EX:
                      (unsigned)*(pi32)(DMEM + 0xfd8), (unsigned)*(pi32)(DMEM + 0xff0),
                      (unsigned)*(pi32)(DMEM + 0xff4));
             message(line);
+            for (i = 0; i < 16; ++i) {
+                u32 addr = (*(pi32)(DMEM + 0xff0) & 0x007ffff8) + i * 8;
+                if (addr > su_max_address) break;
+                snprintf(line, sizeof line, "RSP root list %06x: %08x %08x", addr, *(pi32)(DRAM + addr), *(pi32)(DRAM + addr + 4));
+                message(line);
+            }
             for (i = 0; i < 128; ++i) {
                 const unsigned int row = (cursor + i) % 128u;
-                snprintf(line, sizeof line, "RSP before dispatch: PC=%03x opcode=%08x r2=%08x r25=%08x r27=%08x",
+                snprintf(line, sizeof line, "RSP before dispatch: PC=%03x opcode=%08x r2=%08x r25=%08x r27=%08x r19=%08x dma=%08x len=%08x r28=%08x",
                          (unsigned)trace[row].pc, (unsigned)trace[row].opcode, (unsigned)trace[row].target,
-                         (unsigned)trace[row].words, (unsigned)trace[row].data);
+                         (unsigned)trace[row].words, (unsigned)trace[row].data, (unsigned)trace[row].source, (unsigned)trace[row].offset, (unsigned)trace[row].read_len, (unsigned)trace[row].stack);
                 message(line);
             }
         }
