@@ -548,8 +548,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
-	// Core settings: dynamic recompiler, saves and screenshots under the config folder.
-	set_int("Core", "R4300Emulator", 2);
+	// Keep the core's configured CPU mode and put saves under the config folder.
 	set_bool("Core", "OnScreenDisplay", false);
 	set_string("Core", "SaveStatePath", (config_dir / "states").string() + "/");
 	set_string("Core", "SaveSRAMPath", (config_dir / "saves").string() + "/");
