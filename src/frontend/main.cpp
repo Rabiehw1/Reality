@@ -620,8 +620,8 @@ int main(int argc, char **argv)
 		const std::string_view title(settings.goodname);
 		set_bool("Reality-Session", "GameUsesVoiceRecognition",
 		         title.compare(0, 16, "Hey You, Pikachu") == 0 ||
-		         title.compare(0, 19, "Pikachu Genki Dechu") == 0 ||
-		         title.compare(0, 17, "Densha de Go! 64 ") == 0);
+		         title.compare(0, 19, "Pikachu Genki Dechu") == 0);
+		set_bool("Reality-Session", "VoiceTestAudio", g_test.headless && !g_test.presses.empty());
 	}
 
 	for (auto &p : plugins)

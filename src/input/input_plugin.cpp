@@ -72,6 +72,7 @@ Port g_port[kPorts] = {};
 bool g_game_has_rumble = false;
 bool g_game_uses_controller_pak = false;
 bool g_voice_recognition = false;
+bool g_voice_error_logged = false;
 bool g_rumbling[kPorts] = {};
 
 void log_message(int level, const char *fmt, ...)
@@ -339,11 +340,14 @@ EXPORT void CALL InitiateControllers(CONTROL_INFO info)
 	m64p_handle section = nullptr;
 	g_game_has_rumble = false;
 	g_game_uses_controller_pak = false;
+	g_voice_recognition = false;
+	g_voice_error_logged = false;
 	if (g_open_section("Reality-Session", &section) == M64ERR_SUCCESS)
 	{
 		g_game_has_rumble = g_get_bool(section, "GameHasRumble") != 0;
 		g_game_uses_controller_pak = g_get_bool(section, "GameUsesControllerPak") != 0;
-		g_voice_recognition = g_get_bool(section, "GameUsesVoiceRecognition") != 0;
+		g_voice_recognition = g_port[3] == Port::Auto && g_get_bool(section, "GameUsesVoiceRecognition") != 0;
+		voice_recognition::allow_test_audio(g_get_bool(section, "VoiceTestAudio") != 0);
 	}
 	open_pads();
 	for (int i = 0; i < kPorts; i++)
@@ -435,7 +439,11 @@ EXPORT void CALL SendVRUWord(uint16_t length, uint16_t *word, uint8_t japanese)
 
 EXPORT void CALL SetMicState(int state)
 {
-	voice_recognition::set_mic(state != 0);
+	if (!voice_recognition::set_mic(state != 0) && !g_voice_error_logged)
+	{
+		log_message(M64MSG_WARNING, "VRU cannot arm Windows speech recognition for this dictionary");
+		g_voice_error_logged = true;
+	}
 }
 
 EXPORT void CALL ReadVRUResults(uint16_t *flags, uint16_t *count, uint16_t *mic_level,

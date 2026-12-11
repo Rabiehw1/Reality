@@ -9,9 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
-#include <limits>
 #include <string>
 #include <vector>
 
@@ -46,6 +44,7 @@ struct State
     bool uninitialize_com = false;
     bool armed = false;
     bool japanese = false;
+    bool allow_test_audio = false;
     bool pressed = false;
     bool listening = false;
     bool have_match = false;
@@ -129,10 +128,8 @@ bool rebuild_grammar(bool japanese)
 {
     if (!initialize(japanese))
     {
-        std::fprintf(stderr,"VRU recognizer initialization failed\n");
         return false;
     }
-    std::fprintf(stderr,"VRU creating rules from %zu of %zu slots\n",g.words.size(),g.word_limit);
     g.grammar.Reset();
     if (FAILED(g.context->CreateGrammar(1, g.grammar.GetAddressOf())) ||
         FAILED(g.grammar->ResetGrammar(japanese ? 0x0411 : 0x0409)))
@@ -155,6 +152,15 @@ bool rebuild_grammar(bool japanese)
         if (SUCCEEDED(g.grammar->AddWordTransition(root, nullptr, g.words[i].c_str(),
                                                    L" ", SPWT_LEXICAL, 1.0f, &property)))
             has_words = true;
+
+        // Windows may infer a different pronunciation for this proper name.
+        if (!japanese && g.words[i] == L"pikachu")
+        {
+            g.grammar->AddWordTransition(root, nullptr, L"peek a chew",
+                                         L" ", SPWT_LEXICAL, 1.0f, &property);
+            g.grammar->AddWordTransition(root, nullptr, L"/Pikachu/pikachu/p iy k aa ch uw;",
+                                         nullptr, SPWT_LEXICAL, 1.0f, &property);
+        }
     }
     return has_words && SUCCEEDED(g.grammar->Commit(0)) &&
            SUCCEEDED(g.grammar->SetRuleState(kRule, nullptr, SPRS_ACTIVE));
@@ -166,7 +172,8 @@ bool start_detection()
         return false;
     g.have_match = false;
     g.stream.Reset();
-    if (const wchar_t *fixture = _wgetenv(L"REALITY_TEST_VRU_WAV"))
+    const wchar_t *fixture = g.allow_test_audio ? _wgetenv(L"REALITY_TEST_VRU_WAV") : nullptr;
+    if (fixture && *fixture)
     {
         if (FAILED(CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_INPROC_SERVER,
                                    IID_PPV_ARGS(g.stream.GetAddressOf()))) ||
@@ -187,9 +194,9 @@ bool start_detection()
 void poll_results()
 {
     SPEVENT event{};
-    while (g.context->GetEvents(1, &event, nullptr) == S_OK)
+    ULONG fetched = 0;
+    while (g.context->GetEvents(1, &event, &fetched) == S_OK && fetched == 1)
     {
-        std::fprintf(stderr,"VRU recognizer event %u\n",unsigned(event.eEventId));
         if (event.eEventId == SPEI_RECOGNITION)
         {
             auto *result = reinterpret_cast<ISpRecoResult *>(event.lParam);
@@ -214,6 +221,11 @@ void poll_results()
 }
 }
 
+void allow_test_audio(bool allowed)
+{
+    g.allow_test_audio = allowed;
+}
+
 void close()
 {
     disable_detection();
@@ -234,7 +246,6 @@ void clear_words(uint8_t count)
     g.have_match = false;
     g.words.clear();
     g.word_limit = count;
-    std::fprintf(stderr,"VRU dictionary capacity %u\n", unsigned(count));
     g.grammar.Reset();
 }
 
@@ -244,13 +255,10 @@ void add_word(uint16_t length, const uint16_t *word, bool japanese)
         return;
     g.japanese = japanese;
     g.words.push_back(decode(word, length, japanese));
-    std::fprintf(stderr, "VRU slot %zu, %u units, decoded %ls\n",
-                 g.words.size() - 1, unsigned(length), g.words.back().c_str());
 }
 
-void set_mic(bool enabled)
+bool set_mic(bool enabled)
 {
-    std::fprintf(stderr, "VRU mic %d, %zu words\n", int(enabled), g.words.size());
     if (enabled && !g.grammar && !g.words.empty() && !rebuild_grammar(g.japanese))
         g.grammar.Reset();
     if (enabled && !g.armed)
@@ -258,15 +266,13 @@ void set_mic(bool enabled)
     g.armed = enabled && g.grammar;
     if (!enabled)
         disable_detection();
+    return !enabled || g.armed;
 }
 
 bool is_speaking(bool pressed)
 {
     if (pressed && !g.pressed && g.armed && !g.listening)
-    {
         g.listening = start_detection();
-        std::fprintf(stderr, "VRU capture started %d\n", int(g.listening));
-    }
     if (!pressed && g.pressed && g.listening)
         g.released_at = Clock::now();
     g.pressed = pressed;
