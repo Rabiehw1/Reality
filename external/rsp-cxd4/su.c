@@ -190,8 +190,7 @@ static void MT_CMD_STATUS(unsigned int rt)
     GET_RCP_REG(DPC_CLOCK_REG)    &= !(SR[rt] & 0x00000200) ? ~0u : 0u;
 
     /* A freeze cleared by RSP microcode has the same effect as a CPU clear. */
-    if (was_frozen && !(*DPC_STATUS_REG & 2u)
-     && GET_RCP_REG(DPC_CURRENT_REG) != GET_RCP_REG(DPC_END_REG))
+    if (was_frozen && !(*DPC_STATUS_REG & 2u))
         GBI_phase();
     return;
 }

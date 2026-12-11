@@ -468,8 +468,6 @@ EXPORT void CALL ProcessRDPList(void)
 		return;
 	}
 	auto &processor = *g_renderer->processor;
-	if (*g_gfx.DPC_STATUS_REG & DP_STATUS_FREEZE)
-		return;
 
 	const uint32_t current = *g_gfx.DPC_CURRENT_REG & 0x00fffff8u;
 	const uint32_t end = *g_gfx.DPC_END_REG & 0x00fffff8u;
@@ -482,6 +480,12 @@ EXPORT void CALL ProcessRDPList(void)
 		for (uint32_t i = 0; i < words; i++)
 			g_cmd_words.push_back(src[((current + i * 4) & mask) >> 2]);
 	}
+
+	// DMA can deliver commands while the RDP is frozen. Keep its cursor
+	// moving, but leave rendering and SyncFull interrupts queued.
+	*g_gfx.DPC_START_REG = *g_gfx.DPC_CURRENT_REG = *g_gfx.DPC_END_REG;
+	if (*g_gfx.DPC_STATUS_REG & DP_STATUS_FREEZE)
+		return;
 
 	size_t pos = 0;
 	while (pos + 2 <= g_cmd_words.size())
@@ -501,7 +505,6 @@ EXPORT void CALL ProcessRDPList(void)
 		pos += len;
 	}
 	g_cmd_words.erase(g_cmd_words.begin(), g_cmd_words.begin() + ptrdiff_t(pos));
-	*g_gfx.DPC_START_REG = *g_gfx.DPC_CURRENT_REG = *g_gfx.DPC_END_REG;
 }
 
 EXPORT void CALL UpdateScreen(void)
