@@ -75,7 +75,7 @@ and a Controller Pak otherwise. Each connected controller takes the next free po
 ## Building
 
 Reality builds for 64-bit Windows only, with MSVC, CMake 3.20+, NASM, Git for Windows
-(its bash generates one header) and vcpkg (`sdl2 zlib libpng`, triplet `x64-windows`):
+(its bash generates one header) and vcpkg (`sdl2[vulkan] zlib libpng`, triplet `x64-windows`):
 
     cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
       -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^

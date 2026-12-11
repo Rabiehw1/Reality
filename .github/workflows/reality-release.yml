@@ -77,11 +77,11 @@ jobs:
       uses: actions/cache@v4
       with:
         path: C:\vcpkg\installed
-        key: reality-vcpkg-x64-windows-sdl2-zlib-libpng-v1
+        key: reality-vcpkg-x64-windows-sdl2-vulkan-zlib-libpng-v2
 
     - name: Install dependencies (SDL2, zlib, libpng)
       if: steps.vcpkg-cache.outputs.cache-hit != 'true'
-      run: C:\vcpkg\vcpkg.exe install sdl2 zlib libpng --triplet x64-windows
+      run: C:\vcpkg\vcpkg.exe install "sdl2[vulkan]" zlib libpng --triplet x64-windows
 
     - name: Configure
       run: >
