@@ -233,6 +233,7 @@ void SP_DMA_READ(void)
     ++length;
     ++count;
     skip += length;
+    const unsigned int rows = count;
     do {
         register unsigned int i;
 
@@ -250,6 +251,11 @@ void SP_DMA_READ(void)
             memcpy(DMEM + offC, DRAM + offD, 8);
         } while (i < length);
     } while (count);
+
+    /* The hardware leaves the address registers at the end of the transfer. */
+    *CR[0x0] = (*CR[0x0] & 0x1000u) | ((*CR[0x0] + rows * length) & 0xfffu);
+    *CR[0x1] = (*CR[0x1] + rows * skip) & 0xffffffu;
+    GET_RCP_REG(SP_RD_LEN_REG) = 0xff8u;
 
     GET_RCP_REG(SP_DMA_BUSY_REG)  =  0x00000000;
     GET_RCP_REG(SP_STATUS_REG)   &= ~SP_STATUS_DMA_BUSY;
@@ -272,6 +278,7 @@ void SP_DMA_WRITE(void)
     ++length;
     ++count;
     skip += length;
+    const unsigned int rows = count;
     do {
         register unsigned int i;
 
@@ -287,6 +294,11 @@ void SP_DMA_WRITE(void)
             memcpy(DRAM + offD, DMEM + offC, 8);
         } while (i < length);
     } while (count);
+
+    /* The hardware leaves the address registers at the end of the transfer. */
+    *CR[0x0] = (*CR[0x0] & 0x1000u) | ((*CR[0x0] + rows * length) & 0xfffu);
+    *CR[0x1] = (*CR[0x1] + rows * skip) & 0xffffffu;
+    GET_RCP_REG(SP_WR_LEN_REG) = 0xff8u;
 
     GET_RCP_REG(SP_DMA_BUSY_REG)  =  0x00000000;
     GET_RCP_REG(SP_STATUS_REG)   &= ~SP_STATUS_DMA_BUSY;
