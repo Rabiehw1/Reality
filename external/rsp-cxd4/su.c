@@ -1960,10 +1960,37 @@ PROFILE_MODE void COP2(u32 inst)
 NOINLINE void run_task(void)
 {
     register u32 PC;
+    unsigned int steps = 0;
+    u32 trace_pc[32];
+    u32 trace_inst[32];
 
     PC = FIT_IMEM(GET_RCP_REG(SP_PC_REG));
     for (;;) {
         inst_word = *(pi32)(IMEM + FIT_IMEM(PC));
+        trace_pc[steps % 32] = FIT_IMEM(PC);
+        trace_inst[steps % 32] = inst_word;
+        ++steps;
+        if (steps == 1048576) {
+            char line[256];
+            unsigned int i;
+            snprintf(line, sizeof line,
+                     "RSP polling: SP status=%08x sem=%08x DP status=%08x DP current=%08x DP end=%08x DP clock=%08x DMA busy=%08x DMA full=%08x",
+                     (unsigned)*CR[4], (unsigned)*CR[7], (unsigned)*CR[11], (unsigned)*CR[10],
+                     (unsigned)*CR[9], (unsigned)*CR[12], (unsigned)*CR[6], (unsigned)*CR[5]);
+            message(line);
+            for (i = 0; i < 32; ++i) {
+                snprintf(line, sizeof line, "RSP trace PC=%03x encoding=%08x",
+                         (unsigned)trace_pc[i], (unsigned)trace_inst[i]);
+                message(line);
+            }
+            for (i = 0; i < 8; ++i) {
+                snprintf(line, sizeof line, "RSP regs %u: %08x %08x %08x %08x", i * 4,
+                         (unsigned)SR[i * 4], (unsigned)SR[i * 4 + 1],
+                         (unsigned)SR[i * 4 + 2], (unsigned)SR[i * 4 + 3]);
+                message(line);
+            }
+            goto RSP_halted_CPU_exit_point;
+        }
 #ifdef EMULATE_STATIC_PC
         PC = (PC + 0x004);
 EX:
