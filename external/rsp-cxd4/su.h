@@ -65,7 +65,7 @@ extern unsigned long su_max_address;
  *         PC = documented_branch_delay_slot();
  *         continue;
  */
-#if 1
+#if 0
 #define EMULATE_STATIC_PC
 #endif
 
