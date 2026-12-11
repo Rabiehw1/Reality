@@ -1984,11 +1984,11 @@ EX:
         trace[index].read_len = GET_RCP_REG(SP_RD_LEN_REG);
         trace[index].stack = SR[28];
         ++steps;
-        if (!reported && instruction_pc == 0x3a0 && inst_word == 0x00400008 && SR[2] == 0) {
+        if (!reported && (steps == 16777216u || (instruction_pc == 0x3a0 && inst_word == 0x00400008 && SR[2] == 0))) {
             char line[256];
             unsigned int i, cursor = steps % 128u;
             reported = 1;
-            snprintf(line, sizeof line, "RSP first zero dispatch: task type=%08x ucode=%08x ucode_data=%08x data=%08x data_size=%08x",
+            snprintf(line, sizeof line, "RSP trace threshold: task type=%08x ucode=%08x ucode_data=%08x data=%08x data_size=%08x",
                      (unsigned)*(pi32)(DMEM + 0xfc0), (unsigned)*(pi32)(DMEM + 0xfd0),
                      (unsigned)*(pi32)(DMEM + 0xfd8), (unsigned)*(pi32)(DMEM + 0xff0),
                      (unsigned)*(pi32)(DMEM + 0xff4));
