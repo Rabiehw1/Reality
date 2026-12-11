@@ -208,7 +208,16 @@ static void update_sp_status(struct rsp_core* sp, uint32_t w)
         return;
 
     if (!(sp->regs[SP_STATUS_REG] & SP_STATUS_HALT))
-        do_SP_Task(sp);
+    {
+        if (sp->mem[0xfc0 / 4] == 1 && (w & 3) == 1 && !sp->rsp_task_locked)
+        {
+            sp->rsp_task_locked = 1;
+            cp0_update_count(sp->mi->r4300);
+            add_interrupt_event(&sp->mi->r4300->cp0, SP_INT, 1024);
+        }
+        else
+            do_SP_Task(sp);
+    }
 }
 
 void init_rsp(struct rsp_core* sp,
