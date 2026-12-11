@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <string>
@@ -44,6 +45,7 @@ struct State
     bool initialized = false;
     bool uninitialize_com = false;
     bool armed = false;
+    bool japanese = false;
     bool pressed = false;
     bool listening = false;
     bool have_match = false;
@@ -126,7 +128,11 @@ bool initialize(bool japanese)
 bool rebuild_grammar(bool japanese)
 {
     if (!initialize(japanese))
+    {
+        std::fprintf(stderr,"VRU recognizer initialization failed\n");
         return false;
+    }
+    std::fprintf(stderr,"VRU creating rules from %zu of %zu slots\n",g.words.size(),g.word_limit);
     g.grammar.Reset();
     if (FAILED(g.context->CreateGrammar(1, g.grammar.GetAddressOf())) ||
         FAILED(g.grammar->ResetGrammar(japanese ? 0x0411 : 0x0409)))
@@ -183,6 +189,7 @@ void poll_results()
     SPEVENT event{};
     while (g.context->GetEvents(1, &event, nullptr) == S_OK)
     {
+        std::fprintf(stderr,"VRU recognizer event %u\n",unsigned(event.eEventId));
         if (event.eEventId == SPEI_RECOGNITION)
         {
             auto *result = reinterpret_cast<ISpRecoResult *>(event.lParam);
@@ -227,6 +234,7 @@ void clear_words(uint8_t count)
     g.have_match = false;
     g.words.clear();
     g.word_limit = count;
+    std::fprintf(stderr,"VRU dictionary capacity %u\n", unsigned(count));
     g.grammar.Reset();
 }
 
@@ -234,14 +242,18 @@ void add_word(uint16_t length, const uint16_t *word, bool japanese)
 {
     if (g.words.size() >= g.word_limit || !word || length > 40)
         return;
+    g.japanese = japanese;
     g.words.push_back(decode(word, length, japanese));
-    if (g.words.size() == g.word_limit && !rebuild_grammar(japanese))
-        g.grammar.Reset();
+    std::fprintf(stderr, "VRU slot %zu, %u units, decoded %ls\n",
+                 g.words.size() - 1, unsigned(length), g.words.back().c_str());
 }
 
 void set_mic(bool enabled)
 {
-    g.armed = enabled;
+    std::fprintf(stderr, "VRU mic %d, %zu words\n", int(enabled), g.words.size());
+    if (enabled && !g.grammar && !g.words.empty() && !rebuild_grammar(g.japanese))
+        g.grammar.Reset();
+    g.armed = enabled && g.grammar;
     if (!enabled)
         disable_detection();
 }
@@ -249,7 +261,10 @@ void set_mic(bool enabled)
 bool is_speaking(bool pressed)
 {
     if (pressed && !g.pressed && g.armed && !g.listening)
+    {
         g.listening = start_detection();
+        std::fprintf(stderr, "VRU capture started %d\n", int(g.listening));
+    }
     if (!pressed && g.pressed && g.listening)
         g.released_at = Clock::now();
     g.pressed = pressed;
