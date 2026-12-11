@@ -73,9 +73,10 @@ add_dependencies(reality-core reality-asm-defines-h)
 set_target_properties(reality-core PROPERTIES OUTPUT_NAME reality-core PREFIX "")
 target_include_directories(reality-core PRIVATE
     ${M64P_SRC} ${M64P_SRC}/asm_defines ${ASM_DEFINES_DIR}
-    ${M64P}/subprojects ${M64P}/subprojects/md5 ${M64P}/subprojects/minizip ${M64P}/subprojects/xxhash)
+    ${M64P}/subprojects ${M64P}/subprojects/md5 ${M64P}/subprojects/minizip ${M64P}/subprojects/xxhash
+    ${CMAKE_SOURCE_DIR}/external/parallel-rdp/vulkan-headers/include)
 target_compile_definitions(reality-core PRIVATE
-    M64P_PARALLEL DYNAREC NEW_DYNAREC=2 M64P_CORE_PROTOTYPES NOCRYPT NOUNCRYPT)
+    M64P_PARALLEL DYNAREC NEW_DYNAREC=2 M64P_CORE_PROTOTYPES NOCRYPT NOUNCRYPT VIDEXT_VULKAN)
 target_link_libraries(reality-core PRIVATE SDL2::SDL2 ZLIB::ZLIB PNG::PNG)
 if(MSVC)
     target_compile_definitions(reality-core PRIVATE _CRT_SECURE_NO_DEPRECATE _CRT_SECURE_NO_WARNINGS)
