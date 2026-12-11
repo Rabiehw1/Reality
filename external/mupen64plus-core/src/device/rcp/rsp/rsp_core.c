@@ -204,7 +204,8 @@ static void update_sp_status(struct rsp_core* sp, uint32_t w)
     if ((w & 0x1800000) == 0x1000000) sp->regs[SP_STATUS_REG] |= SP_STATUS_SIG7;
 
     if (sp->rsp_task_locked && (get_event(&sp->mi->r4300->cp0.q, SP_INT))) return;
-    if (!((w & 0x3) == 1) && !(w & 0x4) && !sp->rsp_task_locked)
+    /* Clearing BROKE acknowledges status. Only clearing HALT starts a new task. */
+    if ((w & 0x3) != 1 && !sp->rsp_task_locked)
         return;
 
     if (!(sp->regs[SP_STATUS_REG] & SP_STATUS_HALT))
