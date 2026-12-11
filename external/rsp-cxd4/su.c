@@ -1984,7 +1984,7 @@ EX:
         trace[index].read_len = GET_RCP_REG(SP_RD_LEN_REG);
         trace[index].stack = SR[28];
         ++steps;
-        if (!reported && (steps == 16777216u || (instruction_pc == 0x3a0 && inst_word == 0x00400008 && SR[2] == 0))) {
+        if (!reported && (steps == 16777216u || (inst_word == 0x00400008 && SR[2] == 0 && SR[25] != 0))) {
             char line[256];
             unsigned int i, cursor = steps % 128u;
             reported = 1;
