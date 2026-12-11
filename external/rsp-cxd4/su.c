@@ -1970,7 +1970,7 @@ NOINLINE void run_task(void)
         trace_pc[steps % 32] = FIT_IMEM(PC);
         trace_inst[steps % 32] = inst_word;
         ++steps;
-        if (steps == 1048576) {
+        if (steps == 16777216) {
             char line[256];
             unsigned int i;
             snprintf(line, sizeof line,
@@ -1983,13 +1983,17 @@ NOINLINE void run_task(void)
                          (unsigned)trace_pc[i], (unsigned)trace_inst[i]);
                 message(line);
             }
+            snprintf(line, sizeof line, "RSP DMA: type=%08x mem=%08x dram=%08x rd=%08x wr=%08x maxmem=%08x",
+                     (unsigned)*(pi32)(DMEM + 0xFC0), (unsigned)*CR[0], (unsigned)*CR[1],
+                     (unsigned)*CR[2], (unsigned)*CR[3], (unsigned)su_max_address);
+            message(line);
             for (i = 0; i < 8; ++i) {
                 snprintf(line, sizeof line, "RSP regs %u: %08x %08x %08x %08x", i * 4,
                          (unsigned)SR[i * 4], (unsigned)SR[i * 4 + 1],
                          (unsigned)SR[i * 4 + 2], (unsigned)SR[i * 4 + 3]);
                 message(line);
             }
-            goto RSP_halted_CPU_exit_point;
+
         }
 #ifdef EMULATE_STATIC_PC
         PC = (PC + 0x004);
