@@ -253,6 +253,8 @@ void set_mic(bool enabled)
     std::fprintf(stderr, "VRU mic %d, %zu words\n", int(enabled), g.words.size());
     if (enabled && !g.grammar && !g.words.empty() && !rebuild_grammar(g.japanese))
         g.grammar.Reset();
+    if (enabled && !g.armed)
+        g.pressed = false;
     g.armed = enabled && g.grammar;
     if (!enabled)
         disable_detection();
