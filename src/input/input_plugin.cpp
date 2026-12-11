@@ -14,6 +14,8 @@
 
 #include <SDL.h>
 
+#include "voice_recognition.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -69,6 +71,7 @@ enum class Port { Auto, ControllerPak, RumblePak, NoPak, Disconnected };
 Port g_port[kPorts] = {};
 bool g_game_has_rumble = false;
 bool g_game_uses_controller_pak = false;
+bool g_voice_recognition = false;
 bool g_rumbling[kPorts] = {};
 
 void log_message(int level, const char *fmt, ...)
@@ -340,10 +343,20 @@ EXPORT void CALL InitiateControllers(CONTROL_INFO info)
 	{
 		g_game_has_rumble = g_get_bool(section, "GameHasRumble") != 0;
 		g_game_uses_controller_pak = g_get_bool(section, "GameUsesControllerPak") != 0;
+		g_voice_recognition = g_get_bool(section, "GameUsesVoiceRecognition") != 0;
 	}
 	open_pads();
 	for (int i = 0; i < kPorts; i++)
 	{
+		if (i == 3 && g_voice_recognition)
+		{
+			g_controls[i].Present = 1;
+			g_controls[i].RawData = 0;
+			g_controls[i].Plugin = PLUGIN_NONE;
+			g_controls[i].Type = CONT_TYPE_VRU;
+			log_message(M64MSG_INFO, "input: port 4 has a Voice Recognition Unit");
+			continue;
+		}
 		// Port 1 is always connected (keyboard or pad); others when a pad is there.
 		const bool present = g_port[i] != Port::Disconnected && (i == 0 || g_pads[i]);
 		g_controls[i].Present = present ? 1 : 0;
@@ -363,6 +376,13 @@ EXPORT void CALL GetKeys(int port, BUTTONS *keys)
 	keys->Value = 0;
 	if (port < 0 || port >= kPorts)
 		return;
+	if (port == 3 && g_voice_recognition)
+	{
+		BUTTONS primary{};
+		GetKeys(0, &primary);
+		keys->Z_TRIG = voice_recognition::is_speaking(primary.Z_TRIG != 0) ? 1 : 0;
+		return;
+	}
 	if (g_has_scripted)
 	{
 		*keys = g_scripted[port];
@@ -382,6 +402,7 @@ EXPORT int CALL RomOpen(void)
 
 EXPORT void CALL RomClosed(void)
 {
+	voice_recognition::close();
 	for (int i = 0; i < kPorts; i++)
 		if (g_pads[i] && g_rumbling[i])
 		{
@@ -402,6 +423,43 @@ EXPORT void CALL ControllerCommand(int port, unsigned char *cmd)
 	// A long duration: the game turns the motor off itself.
 	SDL_GameControllerRumble(g_pads[port], on ? 0xc000 : 0, on ? 0xc000 : 0, on ? 5000 : 0);
 }
+EXPORT void CALL ClearVRUWords(uint8_t count)
+{
+	voice_recognition::clear_words(count);
+}
+
+EXPORT void CALL SendVRUWord(uint16_t length, uint16_t *word, uint8_t japanese)
+{
+	voice_recognition::add_word(length, word, japanese != 0);
+}
+
+EXPORT void CALL SetMicState(int state)
+{
+	voice_recognition::set_mic(state != 0);
+}
+
+EXPORT void CALL ReadVRUResults(uint16_t *flags, uint16_t *count, uint16_t *mic_level,
+                                uint16_t *voice_level, uint16_t *length, uint16_t *matches)
+{
+	uint16_t match = 0;
+	const bool found = voice_recognition::read_match(match);
+	*flags = found ? 0 : 0x4000;
+	*count = found ? 1 : 0;
+	*mic_level = *voice_level = found ? 0x0a00 : 0;
+	*length = found ? 0x0400 : 0;
+	for (int i = 0; i < 10; i += 2)
+	{
+		matches[i] = 0x7fff;
+		matches[i + 1] = 0;
+	}
+	if (found)
+	{
+		matches[0] = match;
+		log_message(M64MSG_INFO, "VRU recognized dictionary word %u", static_cast<unsigned>(match));
+	}
+}
+
+EXPORT void CALL SetVRUWordMask(uint8_t, uint8_t *) {}
 EXPORT void CALL ReadController(int, unsigned char *) {}
 EXPORT void CALL SDL_KeyDown(int, int) {}
 EXPORT void CALL SDL_KeyUp(int, int) {}
