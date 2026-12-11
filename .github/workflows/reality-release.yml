@@ -150,7 +150,7 @@ jobs:
         foreach ($need in "SDL2.dll", "libpng16.dll") {
           if (-not (Test-Path "$pkg\$need")) { throw "$need missing from the package" }
         }
-        if (-not (Get-ChildItem $pkg -Filter "z*.dll")) { throw "zlib DLL missing from the package" }
+        if (-not (Get-ChildItem $pkg -Filter "*z*.dll")) { throw "zlib DLL missing from the package" }
         foreach ($port in "sdl2", "zlib", "libpng") {
           Copy-Item "C:\vcpkg\installed\x64-windows\share\$port\copyright" "$licenses\$port-LICENSE.txt"
         }
