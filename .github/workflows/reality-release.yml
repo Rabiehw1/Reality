@@ -1,0 +1,240 @@
+name: Reality release
+
+# Every push to main becomes a release, tagged v<series>.<run number>
+# (series in .github/release-series), with a manifest Arcadia installs from.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: reality-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    permissions:
+      contents: write
+    name: Tag version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: .github
+    - name: Create tag
+      id: version
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        series=$(tr -d ' \n' < .github/release-series)
+        version="${series}.${{ github.run_number }}"
+        tag="v${version}"
+        if ! existing=$(gh api "repos/${{ github.repository }}/git/ref/tags/${tag}" \
+                          --jq .object.sha 2>/dev/null); then
+          existing=""
+        fi
+        if [ -z "$existing" ]; then
+          gh api "repos/${{ github.repository }}/git/refs" \
+            -f ref="refs/tags/${tag}" -f sha="${{ github.sha }}" > /dev/null
+        elif [ "$existing" != "${{ github.sha }}" ]; then
+          echo "::error::tag ${tag} already points at ${existing}"
+          exit 1
+        fi
+        echo "version=${version}" >> "$GITHUB_OUTPUT"
+        echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+        echo "Reality ${version} (${tag})" >> "$GITHUB_STEP_SUMMARY"
+
+  linux-check:
+    name: Build and boot test (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build nasm libsdl2-dev zlib1g-dev libpng-dev mesa-vulkan-drivers
+    - name: Build
+      run: |
+        cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        cmake --build build --parallel
+    - name: Boot test (no game files: the core must start and reject a non-game)
+      run: |
+        head -c 4096 /dev/zero > not-a-game.z64
+        if build/bin/reality --headless --frames 10 --config-dir cfg not-a-game.z64; then
+          echo "::error::a file of zeros was accepted as a game"; exit 1
+        fi
+        grep -q "not an N64 game" cfg/reality.log
+
+  windows:
+    name: Build Windows x86-64
+    needs: tag
+    runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        ref: ${{ needs.tag.outputs.tag }}
+
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+
+    - uses: ilammy/setup-nasm@v1
+
+    - name: Restore vcpkg packages
+      id: vcpkg-cache
+      uses: actions/cache@v4
+      with:
+        path: C:\vcpkg\installed
+        key: reality-vcpkg-x64-windows-sdl2-zlib-libpng-v1
+
+    - name: Install dependencies (SDL2, zlib, libpng)
+      if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+      run: C:\vcpkg\vcpkg.exe install sdl2 zlib libpng --triplet x64-windows
+
+    - name: Configure
+      run: >
+        cmake -B build -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+        -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+        -DVCPKG_TARGET_TRIPLET=x64-windows
+        "-DBASH=C:/Program Files/Git/bin/bash.exe"
+        "-DREALITY_VERSION=${{ env.VERSION }}"
+        "-DREALITY_COMMIT=${{ github.sha }}"
+
+    - name: Build
+      run: cmake --build build --parallel
+
+    - name: Check the build answers to its version
+      shell: bash
+      run: |
+        test -f build/bin/reality.exe
+        for f in reality-core reality-video reality-audio reality-input reality-rsp; do test -f build/bin/$f.dll; done
+        grep -a -q -F "${VERSION}" build/bin/reality.exe
+
+    - name: Get gamecontrollerdb.txt
+      uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        repository: mdqinc/SDL_GameControllerDB
+        sparse-checkout: |
+          gamecontrollerdb.txt
+          LICENSE
+        sparse-checkout-cone-mode: false
+        path: gcdb
+
+    - name: Package
+      shell: pwsh
+      run: |
+        $pkg = Join-Path (Get-Location) "package"
+        $licenses = Join-Path $pkg "licenses"
+        New-Item -ItemType Directory -Force -Path $licenses, "$pkg\data" | Out-Null
+        Copy-Item build\bin\*.exe, build\bin\*.dll -Destination $pkg
+        Copy-Item build\bin\data\* -Destination "$pkg\data"
+        Copy-Item C:\vcpkg\installed\x64-windows\bin\SDL2.dll, C:\vcpkg\installed\x64-windows\bin\zlib1.dll, C:\vcpkg\installed\x64-windows\bin\libpng16.dll -Destination $pkg
+        foreach ($port in "sdl2", "zlib", "libpng") {
+          Copy-Item "C:\vcpkg\installed\x64-windows\share\$port\copyright" "$licenses\$port-LICENSE.txt"
+        }
+        Copy-Item external\mupen64plus-core\LICENSES "$licenses\mupen64plus-core-LICENSES.txt"
+        Copy-Item external\parallel-rdp\LICENSE "$licenses\parallel-rdp-LICENSE.txt"
+        Copy-Item external\rsp-cxd4\COPYING "$licenses\rsp-cxd4-COPYING.txt"
+        Copy-Item gcdb\LICENSE "$licenses\SDL_GameControllerDB-LICENSE.txt"
+        Copy-Item gcdb\gamecontrollerdb.txt $pkg
+        Copy-Item LICENSE "$pkg\LICENSE.txt"
+        Copy-Item README.md $pkg
+
+        # The Visual C++ runtime, app-local, so no Redistributable install is needed.
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        $crt = Get-ChildItem -Directory "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" |
+          Where-Object { $_.FullName -notmatch '\\onecore\\' } |
+          Sort-Object FullName | Select-Object -Last 1
+        if (-not $crt) { throw "Visual C++ runtime DLLs not found under $vs" }
+        Copy-Item -Path "$($crt.FullName)\*.dll" -Destination $pkg
+
+        Push-Location $pkg
+        7z a "..\reality-$env:VERSION-windows-x86_64.zip" .
+        Pop-Location
+
+    - name: Start-up test on Windows
+      shell: pwsh
+      run: |
+        Set-Content -Path not-a-game.z64 -Value ([byte[]]::new(4096)) -AsByteStream
+        & .\package\reality.exe --headless --frames 10 --config-dir cfg not-a-game.z64
+        if ($LASTEXITCODE -eq 0) { throw "a file of zeros was accepted as a game" }
+        Get-Content cfg\reality.log
+        if (-not (Select-String -Path cfg\reality.log -Pattern "not an N64 game" -Quiet)) { throw "the core did not start" }
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: reality-windows-x86_64
+        path: reality-${{ env.VERSION }}-windows-x86_64.zip
+
+  publish:
+    permissions:
+      contents: write
+    name: Publish release
+    needs: [tag, windows, linux-check]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      TAG: ${{ needs.tag.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        ref: ${{ needs.tag.outputs.tag }}
+        fetch-depth: 0
+    - uses: actions/download-artifact@v4
+      with:
+        name: reality-windows-x86_64
+        path: release
+    - name: Assemble release files
+      run: |
+        cp "release/reality-${VERSION}-windows-x86_64.zip" release/reality-windows-x86_64.zip
+        python3 .github/scripts/reality-manifest.py release \
+          "${{ github.repository }}" "$TAG" "$VERSION" "${{ github.sha }}"
+        ls -l release
+    - name: Write release notes
+      run: |
+        prev=$(git tag --list "v$(tr -d ' \n' < .github/release-series).*" --sort=-v:refname \
+                 --merged "$TAG" | grep -v "^${TAG}$" | head -n1 || true)
+        {
+          echo "Automated build of ${GITHUB_SHA::7} on \`main\`."
+          echo
+          echo "- **Windows:** \`reality-${VERSION}-windows-x86_64.zip\` (64-bit Windows, Vulkan 1.1 GPU)"
+          echo "- **Launchers:** \`manifest.json\` lists the files with hashes; \`SHA256SUMS\` covers everything"
+          echo
+          echo "Reality is built on [Mupen64Plus](https://github.com/mupen64plus/mupen64plus-core) (GPL-2.0-or-later),"
+          echo "[ParaLLEl-RDP](https://github.com/Themaister/parallel-rdp) (MIT) and the cxd4 RSP (CC0)."
+          echo
+          echo "### Changes"
+          if [ -n "$prev" ]; then
+            git log --no-merges --format='- %s (%h)' "${prev}..${TAG}"
+          else
+            git log --no-merges --format='- %s (%h)' -n 15 "$TAG"
+          fi
+        } > notes.md
+        cat notes.md
+    - name: Create release
+      run: |
+        if gh release view "$TAG" > /dev/null 2>&1; then
+          gh release upload "$TAG" release/* --clobber
+        else
+          gh release create "$TAG" release/* --verify-tag --latest \
+            --title "Reality ${VERSION}" --notes-file notes.md
+        fi
