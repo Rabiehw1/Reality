@@ -659,8 +659,9 @@ int main(int argc, char **argv)
 		close_lib(p.handle);
 	}
 	CoreShutdown();
-	close_lib(core);
+	// SDL still owns the core's event filter until shutdown.
 	SDL_Quit();
+	close_lib(core);
 	if (run == M64ERR_SUCCESS)
 		session::finish();
 	else
