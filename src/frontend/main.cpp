@@ -39,6 +39,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "m64p_common.h"
@@ -616,6 +617,11 @@ int main(int argc, char **argv)
 		const bool pak_saves = settings.savetype == SAVETYPE_CONTROLLER_PAK ||
 		                       (settings.savetype == SAVETYPE_NONE && settings.mempak);
 		set_bool("Reality-Session", "GameUsesControllerPak", pak_saves);
+		const std::string_view title(settings.goodname);
+		set_bool("Reality-Session", "GameUsesVoiceRecognition",
+		         title.compare(0, 16, "Hey You, Pikachu") == 0 ||
+		         title.compare(0, 19, "Pikachu Genki Dechu") == 0);
+		set_bool("Reality-Session", "VoiceTestAudio", g_test.headless && !g_test.presses.empty());
 	}
 
 	for (auto &p : plugins)

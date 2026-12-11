@@ -151,41 +151,29 @@ static void process_vru_command(void* jbd,
         rx_buf[2] = vru_data_crc(&rx_buf[0], 2);
         if (cont->load_offset > 0)
         {
-            uint8_t offset = 0;
-            while (cont->word[offset] == 0 && offset < 40)
+            size_t offset = 0;
+            const size_t loaded = cont->load_offset;
+            while (offset < loaded && cont->word[offset] == 0)
                 ++offset;
-            if (offset == 40)
+            if (loaded - offset >= 4 && cont->word[offset] == 3)
             {
-                DebugMessage(M64MSG_WARNING, "Empty JCMD_VRU_WRITE.");
-            }
-            else if (cont->word[offset] == 3)
-            {
-                offset += 3;
-                uint16_t length = cont->word[offset];
-                if (ROM_HEADER.Country_code == 0x4A /* Japan */ || ROM_HEADER.Country_code == 0x00 /* Demo */)
+                const int japanese = ROM_HEADER.Country_code == 0x4A || ROM_HEADER.Country_code == 0x00;
+                if (japanese)
                 {
-                    offset -= 1;
-                    length = 0;
-                    while (cont->word[offset + length] != 0)
-                    {
+                    offset += 2;
+                    size_t length = 0;
+                    while (offset + length < loaded && cont->word[offset + length] != 0)
                         ++length;
-                    }
-                    input.sendVRUWord(length, &cont->word[offset], 1);
+                    if (offset + length < loaded && length != 0)
+                        input.sendVRUWord((uint16_t)length, &cont->word[offset], 1);
                 }
                 else
                 {
-                    ++offset;
-                    input.sendVRUWord(length, &cont->word[offset], 0);
+                    const uint16_t length = cont->word[offset + 3];
+                    offset += 4;
+                    if (length <= loaded - offset && length != 0)
+                        input.sendVRUWord(length, &cont->word[offset], 0);
                 }
-            }
-            else
-            {
-                /* Unhandled command, could be a string/word mask.
-                    For a mask:
-                    "Data is right-aligned and padded with zeroes to an even length, followed with command 0004. Set bits allow strings, unset ignores."
-                    I haven't seen Hey You Pikachu or Densha de GO use the mask command, so I wasn't able to test.
-                    TODO: Call input.SetVRUWordMask() to tell the input plugin about the mask settings */
-                DebugMessage(M64MSG_WARNING, "Unknown command in JCMD_VRU_WRITE.");
             }
             cont->load_offset = 0;
         }
@@ -234,9 +222,12 @@ static void process_vru_command(void* jbd,
         JOYBUS_CHECK_COMMAND_FORMAT(23, 1)
         rx_buf[0] = vru_data_crc(&tx_buf[3], 20);
         if (cont->load_offset == 0)
-            memset(cont->word, 0, 80);
-        memcpy(&cont->word[cont->load_offset], &tx_buf[3], 20);
-        cont->load_offset += 10;
+            memset(cont->word, 0, sizeof(cont->word));
+        if (cont->load_offset <= sizeof(cont->word) / sizeof(cont->word[0]) - 10)
+        {
+            memcpy(&cont->word[cont->load_offset], &tx_buf[3], 20);
+            cont->load_offset += 10;
+        }
         cont->status = 0; /* status is always set to 0 after a write */
     } break;
 
