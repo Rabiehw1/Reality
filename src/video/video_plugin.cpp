@@ -495,7 +495,6 @@ EXPORT void CALL ProcessRDPList(void)
 		const size_t len = size_t(command_length(id)) * 2;
 		if (pos + len > g_cmd_words.size())
 			break;
-		if (getenv("REALITY_TRACE_RDP")) { fprintf(stderr, "rdp %02x %08x %08x", id, g_cmd_words[pos], g_cmd_words[pos+1]); if (id == 0x3d) { const uint32_t *w = reinterpret_cast<const uint32_t*>(g_gfx.RDRAM + (g_cmd_words[pos+1] & 0xfffff8)); fprintf(stderr, " data %08x %08x %08x %08x", w[0], w[1], w[2], w[3]); } fprintf(stderr, "\n"); }
 		if (id >= 8)
 			processor.enqueue_command(unsigned(len), &g_cmd_words[pos]);
 		if (id == 0x29) // SyncFull: the game waits for the frame; make RDRAM coherent first.
