@@ -68,7 +68,7 @@ jobs:
       run: |
         cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
         cmake --build build --parallel
-    - name: Boot test (no game files: the core must start and reject a non-game)
+    - name: "Start-up test (no game files: the core must start and reject a non-game)"
       run: |
         head -c 4096 /dev/zero > not-a-game.z64
         if build/bin/reality --headless --frames 10 --config-dir cfg not-a-game.z64; then
