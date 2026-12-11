@@ -35,11 +35,7 @@ list(TRANSFORM CORE_SOURCES PREPEND ${M64P_SRC}/)
 list(APPEND CORE_SOURCES
     ${M64P}/subprojects/minizip/ioapi.c ${M64P}/subprojects/minizip/zip.c
     ${M64P}/subprojects/minizip/unzip.c ${M64P}/subprojects/md5/md5.c)
-if(WIN32)
-    list(APPEND CORE_SOURCES ${M64P_SRC}/osal/dynamiclib_win32.c ${M64P_SRC}/osal/files_win32.c)
-else()
-    list(APPEND CORE_SOURCES ${M64P_SRC}/osal/dynamiclib_unix.c ${M64P_SRC}/osal/files_unix.c)
-endif()
+list(APPEND CORE_SOURCES ${M64P_SRC}/osal/dynamiclib_win32.c ${M64P_SRC}/osal/files_win32.c)
 
 # The dynarec's assembly reads structure offsets from asm_defines.c: compile it,
 # pull the offsets out of the object file and write a NASM include.
@@ -67,13 +63,8 @@ enable_language(ASM_NASM)
 set(LINKAGE ${M64P_SRC}/device/r4300/new_dynarec/x64/linkage_x64.asm)
 set_source_files_properties(${LINKAGE} PROPERTIES
     OBJECT_DEPENDS ${ASM_DEFINES_DIR}/asm_defines_nasm.h)
-if(WIN32)
-    set(CMAKE_ASM_NASM_OBJECT_FORMAT win64)
-    set(NASM_DEFS -DWIN64)
-else()
-    set(CMAKE_ASM_NASM_OBJECT_FORMAT elf64)
-    set(NASM_DEFS -DLINUX)
-endif()
+set(CMAKE_ASM_NASM_OBJECT_FORMAT win64)
+set(NASM_DEFS -DWIN64)
 set_source_files_properties(${LINKAGE} PROPERTIES COMPILE_OPTIONS
     "-I${ASM_DEFINES_DIR}/;-I${M64P_SRC}/;${NASM_DEFS}")
 
@@ -89,7 +80,4 @@ target_link_libraries(reality-core PRIVATE SDL2::SDL2 ZLIB::ZLIB PNG::PNG)
 if(MSVC)
     target_compile_definitions(reality-core PRIVATE _CRT_SECURE_NO_DEPRECATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(reality-core PRIVATE $<$<COMPILE_LANGUAGE:C>:/wd4996 /wd4244 /wd4267>)
-else()
-    target_compile_options(reality-core PRIVATE $<$<COMPILE_LANGUAGE:C>:-fvisibility=hidden -fno-strict-aliasing -w>)
-    target_link_libraries(reality-core PRIVATE ${CMAKE_DL_LIBS} Threads::Threads m)
 endif()

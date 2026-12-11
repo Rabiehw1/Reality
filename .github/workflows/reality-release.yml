@@ -2,6 +2,7 @@ name: Reality release
 
 # Every push to main becomes a release, tagged v<series>.<run number>
 # (series in .github/release-series), with a manifest Arcadia installs from.
+# Reality is Windows-only.
 
 on:
   push:
@@ -52,29 +53,6 @@ jobs:
         echo "version=${version}" >> "$GITHUB_OUTPUT"
         echo "tag=${tag}" >> "$GITHUB_OUTPUT"
         echo "Reality ${version} (${tag})" >> "$GITHUB_STEP_SUMMARY"
-
-  linux-check:
-    name: Build and boot test (Linux)
-    runs-on: ubuntu-24.04
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-    - name: Install dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y ninja-build nasm libsdl2-dev zlib1g-dev libpng-dev mesa-vulkan-drivers
-    - name: Build
-      run: |
-        cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-        cmake --build build --parallel
-    - name: "Start-up test (no game files: the core must start and reject a non-game)"
-      run: |
-        head -c 4096 /dev/zero > not-a-game.z64
-        if build/bin/reality --headless --frames 10 --config-dir cfg not-a-game.z64; then
-          echo "::error::a file of zeros was accepted as a game"; exit 1
-        fi
-        grep -q "not an N64 game" cfg/reality.log
 
   windows:
     name: Build Windows x86-64
@@ -193,7 +171,7 @@ jobs:
     permissions:
       contents: write
     name: Publish release
-    needs: [tag, windows, linux-check]
+    needs: [tag, windows]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.tag.outputs.version }}

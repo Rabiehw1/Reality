@@ -18,13 +18,8 @@
 #include "m64p_plugin.h"
 #include "m64p_types.h"
 
-#ifdef _WIN32
 #include <windows.h>
 #define GET_PROC(h, n) reinterpret_cast<void *>(GetProcAddress(static_cast<HMODULE>(h), n))
-#else
-#include <dlfcn.h>
-#define GET_PROC(h, n) dlsym(h, n)
-#endif
 
 namespace
 {

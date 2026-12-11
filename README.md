@@ -47,13 +47,15 @@ Alt+Enter full screen.
 
 ## Building
 
-Needs CMake 3.20+, NASM, SDL2, zlib and libpng.
+Reality builds for 64-bit Windows only, with MSVC, CMake 3.20+, NASM, Git for Windows
+(its bash generates one header) and vcpkg (`sdl2 zlib libpng`, triplet `x64-windows`):
 
-    cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+      -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
+      "-DBASH=C:/Program Files/Git/bin/bash.exe"
     cmake --build build
 
-Windows builds use MSVC with vcpkg (`sdl2 zlib libpng`); see
-`.github/workflows/reality-release.yml`. Every push to `main` publishes a release tagged
+See `.github/workflows/reality-release.yml`. Every push to `main` publishes a release tagged
 `v0.1.N` with a `manifest.json` for Arcadia.
 
 ## Automated testing

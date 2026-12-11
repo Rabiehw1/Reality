@@ -21,9 +21,5 @@ target_include_directories(reality-video PRIVATE
     ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src/api
     ${PRDP}/parallel-rdp ${PRDP}/vulkan ${PRDP}/vulkan-headers/include ${PRDP}/volk ${PRDP}/util)
 
-if(WIN32)
-    target_compile_definitions(reality-video PRIVATE VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(reality-video PRIVATE winmm)
-else()
-    target_link_libraries(reality-video PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
-endif()
+target_compile_definitions(reality-video PRIVATE VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(reality-video PRIVATE winmm)

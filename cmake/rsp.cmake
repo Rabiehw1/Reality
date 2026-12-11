@@ -5,7 +5,7 @@ set(CXD4 ${CMAKE_SOURCE_DIR}/external/rsp-cxd4)
 add_library(reality-rsp SHARED ${CXD4}/module.c ${CXD4}/su.c ${CXD4}/vu/vu.c
     ${CXD4}/vu/multiply.c ${CXD4}/vu/add.c ${CXD4}/vu/select.c ${CXD4}/vu/logical.c
     ${CXD4}/vu/divide.c
-    $<IF:$<BOOL:${WIN32}>,${CXD4}/osal_dynamiclib_win32.c,${CXD4}/osal_dynamiclib_unix.c>)
+    ${CXD4}/osal_dynamiclib_win32.c)
 set_target_properties(reality-rsp PROPERTIES OUTPUT_NAME reality-rsp PREFIX "")
 target_include_directories(reality-rsp PRIVATE ${CXD4} ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src/api)
 # ARCH_MIN_SSE2: SSE2 vector unit paths (every x86-64 CPU has SSE2).

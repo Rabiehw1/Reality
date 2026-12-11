@@ -37,7 +37,6 @@
 #include "m64p_frontend.h"
 #include "m64p_types.h"
 
-#ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
 using LibHandle = HMODULE;
@@ -45,15 +44,6 @@ static LibHandle open_lib(const std::filesystem::path &p) { return LoadLibraryW(
 static void *get_proc(LibHandle h, const char *n) { return reinterpret_cast<void *>(GetProcAddress(h, n)); }
 static void close_lib(LibHandle h) { FreeLibrary(h); }
 static const char *kLibExt = ".dll";
-#else
-#include <dlfcn.h>
-#include <unistd.h>
-using LibHandle = void *;
-static LibHandle open_lib(const std::filesystem::path &p) { return dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL); }
-static void *get_proc(LibHandle h, const char *n) { return dlsym(h, n); }
-static void close_lib(LibHandle h) { dlclose(h); }
-static const char *kLibExt = ".so";
-#endif
 
 #ifndef REALITY_VERSION
 #define REALITY_VERSION "0.0.0"
@@ -102,23 +92,13 @@ void debug_callback(void *context, int level, const char *message)
 
 fs::path exe_dir()
 {
-#ifdef _WIN32
 	wchar_t buf[MAX_PATH];
 	GetModuleFileNameW(nullptr, buf, MAX_PATH);
 	return fs::path(buf).parent_path();
-#else
-	char buf[4096];
-	const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-	if (n <= 0)
-		return fs::current_path();
-	buf[n] = 0;
-	return fs::path(buf).parent_path();
-#endif
 }
 
 fs::path default_config_dir()
 {
-#ifdef _WIN32
 	wchar_t *appdata = nullptr;
 	if (SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appdata) == S_OK)
 	{
@@ -127,13 +107,6 @@ fs::path default_config_dir()
 		return p;
 	}
 	return exe_dir() / "user";
-#else
-	const char *xdg = std::getenv("XDG_CONFIG_HOME");
-	const char *home = std::getenv("HOME");
-	if (xdg && *xdg)
-		return fs::path(xdg) / "reality";
-	return fs::path(home ? home : ".") / ".config" / "reality";
-#endif
 }
 
 // Core functions.

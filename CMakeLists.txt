@@ -11,14 +11,13 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "Reality builds for 64-bit x86 only")
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Reality builds for 64-bit Windows only")
 endif()
 
 set(REALITY_VERSION "${PROJECT_VERSION}" CACHE STRING "Version shown in the app and logs")
 set(REALITY_COMMIT "unknown" CACHE STRING "Source commit shown in logs")
 
-find_package(Threads REQUIRED)
 find_package(SDL2 REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(PNG REQUIRED)
