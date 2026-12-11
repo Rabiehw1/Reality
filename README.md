@@ -26,24 +26,51 @@ Nintendo's 64DD firmware).
 
 ## Running
 
-    reality.exe [--fullscreen] [--upscale 1|2|4|8] [--config-dir DIR] game.z64
+Reality is normally started from [Arcadia](https://github.com/Rabiehw1/Arcadia), which installs
+and updates it, lists your games and edits its settings. It can also run on its own:
 
-Settings, saves, save states and screenshots go to `%APPDATA%\Reality` unless
-`--config-dir` is given (Arcadia passes its own folder). The log is `reality.log` there.
+    reality.exe [--fullscreen|--windowed] [--upscale 1|2|4|8] [-config_path DIR] [-logs_path DIR] game.z64
 
-Controls (first controller or keyboard):
+Games: `.z64`, `.n64` and `.v64` files.
 
-| N64 | Xbox-style pad | Keyboard |
+- `-config_path` (or `--config-dir`) is where settings, saves (`saves\`), save states
+  (`states\`) and screenshots go. Default: `%APPDATA%\Reality`.
+- `-logs_path` is where `reality.log` (the previous run kept as `reality.prev.log`) and
+  `last-session.json` go; Arcadia shows the last session from it.
+
+### Settings
+
+Everything is kept in `mupen64plus.cfg` in the config folder, so a change made in Arcadia
+lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
+
+| Section | Settings |
+|---|---|
+| `Video-Reality` | `Fullscreen`, `VSync`, `Upscale` (1, 2, 4, 8), `VIFilters` (the console's own anti-aliasing and dither filters), `CropOverscan`, `WindowWidth`, `WindowHeight` |
+| `Audio-Reality` | `Volume` (0-100), `Mute` |
+| `Input-Reality` | `Port1`-`Port4`: `auto`, `controller-pak`, `rumble-pak`, `no-pak` or `disconnected`; `Deadzone` |
+| `Input-Reality-Port1`-`4` | `A`, `B`, `Z`, `Start`, `L`, `R`, `DUp`/`DDown`/`DLeft`/`DRight`, `CUp`/`CDown`/`CLeft`/`CRight`: an SDL controller button (`a`, `b`, `x`, `y`, `start`, `leftshoulder`, `rightshoulder`, `dpup`, ...), `lefttrigger`, `righttrigger` or `none` |
+
+`auto` gives each controller a Rumble Pak in games that use one (from the game database)
+and a Controller Pak otherwise. Each connected controller takes the next free port.
+
+### Controls
+
+| N64 | Xbox-style pad (default) | Keyboard (port 1) |
 |---|---|---|
 | Stick | Left stick | Arrow keys |
-| A / B | A / X (or B) | X / C |
+| A / B | A / X | X / C |
 | Z | Left trigger | Z |
-| L / R | Left / right bumper (R also on right trigger) | A / S |
-| C buttons | Right stick, Y = C-up | I / J / K / L |
+| L / R | Left / right bumper | A / S |
+| C buttons | Right stick (and Y = C-up) | I / J / K / L |
 | Start | Start | Enter |
 
-Emulator keys: Esc quits, F5 / F7 save / load state, 0-9 pick a state slot, F12 screenshot,
-Alt+Enter full screen.
+| Hotkey | Pad | Keyboard |
+|---|---|---|
+| Quit to Arcadia | Back + Start | Esc |
+| Save / load state | Back + LB / Back + RB | F5 / F7 |
+| State slot | | 0-9 |
+| Screenshot | | F12 |
+| Full screen | | Alt+Enter |
 
 ## Building
 

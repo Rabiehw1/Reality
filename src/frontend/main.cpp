@@ -3,10 +3,16 @@
 //   reality [options] <game.z64|.n64|.v64|.zip>
 //
 // Options:
-//   --fullscreen            start in full screen
-//   --upscale N             internal resolution 1, 2, 4 or 8 (default 1)
+//   --fullscreen / --windowed   override the saved full-screen setting for this run
+//   --upscale N             internal resolution 1, 2, 4 or 8 for this run
+// Settings are kept in <config>/mupen64plus.cfg: [Video-Reality], [Audio-Reality],
+// [Input-Reality] (ports and paks) and [Input-Reality-Port1..4] (buttons).
 //   --config-dir DIR        settings, saves and screenshots (default: %APPDATA%\Reality)
 //   --log FILE              also write the log to FILE
+// Launcher conventions (Arcadia):
+//   -config_path DIR        same as --config-dir
+//   -logs_path DIR          write reality.log (previous run kept as reality.prev.log)
+//                           and last-session.json there
 //   --verbose               more detail in the log
 // Automated testing:
 //   --headless              no window and no sound
@@ -27,6 +33,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <exception>
+#include <mutex>
+#include <process.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -89,6 +98,138 @@ void debug_callback(void *context, int level, const char *message)
 	std::snprintf(prefix, sizeof(prefix), "[%s] %s", who, kind);
 	log_line(prefix, message);
 }
+
+// last-session.json for launchers: running, then exited / failed / crashed.
+namespace session
+{
+std::mutex g_lock;
+fs::path g_dir;
+std::string g_started, g_state, g_detail, g_game;
+
+std::string now()
+{
+	const std::time_t t = std::time(nullptr);
+	std::tm tm{};
+	gmtime_s(&tm, &t);
+	char buf[32];
+	std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm);
+	return buf;
+}
+
+std::string utf8(const fs::path &p)
+{
+	const auto u = p.u8string();
+	return std::string(u.begin(), u.end());
+}
+
+std::string quote(const std::string &v)
+{
+	std::string out = "\"";
+	for (const unsigned char c : v)
+	{
+		if (c == '"' || c == '\\') { out += '\\'; out += char(c); }
+		else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof(b), "\\u%04x", c); out += b; }
+		else out += char(c);
+	}
+	return out + "\"";
+}
+
+void write(const std::string &ended)
+{
+	if (g_dir.empty())
+		return;
+	const std::string body = "{\n  \"schema\": 1,\n  \"version\": " + quote(REALITY_VERSION) +
+	                         ",\n  \"commit\": " + quote(REALITY_COMMIT) +
+	                         ",\n  \"pid\": " + std::to_string(_getpid()) +
+	                         ",\n  \"started\": " + quote(g_started) +
+	                         ",\n  \"ended\": " + (ended.empty() ? std::string("null") : quote(ended)) +
+	                         ",\n  \"state\": " + quote(g_state) + ",\n  \"detail\": " + quote(g_detail) +
+	                         ",\n  \"game\": " + quote(g_game) + ",\n  \"log\": \"reality.log\"\n}\n";
+	const fs::path tmp = g_dir / "last-session.json.new";
+	{
+		std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+		if (!f)
+			return;
+		f.write(body.data(), std::streamsize(body.size()));
+	}
+	std::error_code ec;
+	fs::rename(tmp, g_dir / "last-session.json", ec);
+}
+
+void rotate(const char *name, const char *prev)
+{
+	std::error_code ec;
+	if (!fs::exists(g_dir / name, ec))
+		return;
+	fs::remove(g_dir / prev, ec);
+	fs::rename(g_dir / name, g_dir / prev, ec);
+}
+
+// Ends the session as "failed" or "crashed" (first call wins). Safe in a crash handler.
+void fail(const char *state, const std::string &detail)
+{
+	std::unique_lock lk(g_lock, std::try_to_lock);
+	if (g_dir.empty() || g_state != "running")
+		return;
+	g_state = state;
+	g_detail = detail;
+	write(now());
+}
+
+void finish()
+{
+	std::lock_guard lk(g_lock);
+	if (g_dir.empty() || g_state != "running")
+		return;
+	g_state = "exited";
+	write(now());
+}
+
+void set_game(const fs::path &game)
+{
+	std::lock_guard lk(g_lock);
+	g_game = utf8(game);
+	if (g_state == "running")
+		write("");
+}
+
+LPTOP_LEVEL_EXCEPTION_FILTER g_previous_filter = nullptr;
+LONG WINAPI crash_filter(EXCEPTION_POINTERS *info)
+{
+	char buf[96];
+	std::snprintf(buf, sizeof(buf), "exception %08lx at %p", (unsigned long)info->ExceptionRecord->ExceptionCode,
+	              info->ExceptionRecord->ExceptionAddress);
+	fail("crashed", buf);
+	return g_previous_filter ? g_previous_filter(info) : EXCEPTION_CONTINUE_SEARCH;
+}
+
+std::terminate_handler g_previous_terminate = nullptr;
+void on_terminate()
+{
+	fail("crashed", "unhandled C++ exception");
+	if (g_previous_terminate)
+		g_previous_terminate();
+	std::abort();
+}
+
+// Returns the log file to use in `dir`, after keeping the previous run's files.
+fs::path start(const fs::path &dir)
+{
+	std::error_code ec;
+	fs::create_directories(dir, ec);
+	if (!fs::is_directory(dir, ec))
+		return {};
+	g_dir = dir;
+	rotate("reality.log", "reality.prev.log");
+	rotate("last-session.json", "last-session.prev.json");
+	g_started = now();
+	g_state = "running";
+	write("");
+	g_previous_filter = SetUnhandledExceptionFilter(crash_filter);
+	g_previous_terminate = std::set_terminate(on_terminate);
+	return dir / "reality.log";
+}
+} // namespace session
 
 fs::path exe_dir()
 {
@@ -285,23 +426,24 @@ bool read_file(const fs::path &p, std::vector<uint8_t> &out)
 
 void usage()
 {
-	std::fprintf(stderr, "usage: reality [--fullscreen] [--upscale N] [--config-dir DIR] [--log FILE] "
+	std::fprintf(stderr, "usage: reality [--fullscreen|--windowed] [--upscale N] [--config-dir DIR] [--log FILE] [-logs_path DIR] "
 	                     "[--headless --frames N --dump DIR --dump-every N --input f:BTN:len,...] game\n");
 }
 } // namespace
 
 int main(int argc, char **argv)
 {
-	fs::path rom_path, config_dir = default_config_dir(), log_path;
-	bool fullscreen = false;
-	int upscale = 1;
+	fs::path rom_path, config_dir = default_config_dir(), log_path, logs_dir;
+	int fullscreen = -1, upscale = 0;   // from the command line; otherwise the saved settings
 	for (int i = 1; i < argc; i++)
 	{
 		const std::string a = argv[i];
 		auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
-		if (a == "--fullscreen") fullscreen = true;
+		if (a == "--fullscreen") fullscreen = 1;
+		else if (a == "--windowed") fullscreen = 0;
 		else if (a == "--upscale") upscale = std::atoi(next().c_str());
-		else if (a == "--config-dir") config_dir = next();
+		else if (a == "--config-dir" || a == "-config_path") config_dir = next();
+		else if (a == "-logs_path") logs_dir = next();
 		else if (a == "--log") log_path = next();
 		else if (a == "--verbose") g_verbose = true;
 		else if (a == "--headless") g_test.headless = true;
@@ -340,18 +482,35 @@ int main(int argc, char **argv)
 		else
 			rom_path = a;
 	}
-	if (rom_path.empty())
-	{
-		usage();
-		return 1;
-	}
-
 	std::error_code ec;
 	fs::create_directories(config_dir, ec);
+	if (!logs_dir.empty())
+	{
+		const fs::path session_log = session::start(logs_dir);
+		if (log_path.empty())
+			log_path = session_log;
+	}
 	if (log_path.empty())
 		log_path = config_dir / "reality.log";
-	g_log_file = std::fopen(log_path.string().c_str(), "w");
+	g_log_file = _wfopen(log_path.wstring().c_str(), L"w");
 	logf("Reality %s (%s)", REALITY_VERSION, REALITY_COMMIT);
+
+	if (rom_path.empty())
+	{
+		logf("no game chosen");
+		session::finish();
+		if (g_test.headless)
+		{
+			usage();
+			return 1;
+		}
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Reality",
+		                         "Reality plays Nintendo 64 games.\n\nChoose a game in Arcadia, or start Reality "
+		                         "with a game file:\n  reality.exe game.z64",
+		                         nullptr);
+		return 0;
+	}
+	session::set_game(rom_path);
 	logf("game: %s", rom_path.string().c_str());
 
 	if (!g_test.headless && SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0)
@@ -365,6 +524,7 @@ int main(int argc, char **argv)
 	if (!core)
 	{
 		logf("error: could not load %s", lib("reality-core").string().c_str());
+		session::fail("failed", "could not load reality-core.dll");
 		return 2;
 	}
 	CoreStartup = (ptr_CoreStartup)get_proc(core, "CoreStartup");
@@ -384,6 +544,7 @@ int main(int argc, char **argv)
 	                debug_callback, nullptr, nullptr) != M64ERR_SUCCESS)
 	{
 		logf("error: the emulation core did not start");
+		session::fail("failed", "the emulation core did not start");
 		return 2;
 	}
 
@@ -418,31 +579,42 @@ int main(int argc, char **argv)
 		if (!startup || startup(core, const_cast<char *>(p.tag), debug_callback) != M64ERR_SUCCESS)
 		{
 			logf("error: could not load %s", lib(p.file).string().c_str());
+			session::fail("failed", std::string("could not load ") + p.file + ".dll");
 			return 2;
 		}
 	}
 
-	set_bool("Video-Reality", "Headless", g_test.headless);
-	set_bool("Video-Reality", "Fullscreen", fullscreen);
-	set_int("Video-Reality", "Upscale", upscale);
-	set_bool("Audio-Reality", "Silent", g_test.headless);
+	// Settings live in mupen64plus.cfg (Arcadia edits it); the command line only
+	// overrides them for this run, and test runs never save.
 	if (!g_test.headless)
 		ConfigSaveFile();
+	set_bool("Video-Reality", "Headless", g_test.headless);
+	set_bool("Audio-Reality", "Silent", g_test.headless);
+	if (fullscreen >= 0)
+		set_bool("Video-Reality", "Fullscreen", fullscreen != 0);
+	if (upscale > 0)
+		set_int("Video-Reality", "Upscale", upscale);
 
 	std::vector<uint8_t> rom;
 	if (!read_file(rom_path, rom))
 	{
 		logf("error: could not read %s", rom_path.string().c_str());
+		session::fail("failed", "could not read the game file");
 		return 3;
 	}
 	if (CoreDoCommand(M64CMD_ROM_OPEN, int(rom.size()), rom.data()) != M64ERR_SUCCESS)
 	{
 		logf("error: this file is not an N64 game the core can open");
+		session::fail("failed", "not an N64 game the core can open");
 		return 3;
 	}
 	m64p_rom_settings settings = {};
 	if (CoreDoCommand(M64CMD_ROM_GET_SETTINGS, sizeof(settings), &settings) == M64ERR_SUCCESS)
-		logf("title: %s (%s), save type %d", settings.goodname, settings.MD5, settings.savetype);
+	{
+		logf("title: %s (%s), save type %d%s", settings.goodname, settings.MD5, settings.savetype,
+		     settings.rumble ? ", uses the Rumble Pak" : "");
+		set_bool("Reality-Session", "GameHasRumble", settings.rumble != 0);
+	}
 
 	for (auto &p : plugins)
 	{
@@ -450,6 +622,7 @@ int main(int argc, char **argv)
 		{
 			logf("error: could not attach the %s plugin", p.tag);
 			CoreDoCommand(M64CMD_ROM_CLOSE, 0, nullptr);
+			session::fail("failed", std::string("could not attach the ") + p.tag + " plugin");
 			return 4;
 		}
 	}
@@ -488,6 +661,10 @@ int main(int argc, char **argv)
 	CoreShutdown();
 	close_lib(core);
 	SDL_Quit();
+	if (run == M64ERR_SUCCESS)
+		session::finish();
+	else
+		session::fail("failed", "emulation stopped with error " + std::to_string(int(run)));
 	if (g_log_file)
 		std::fclose(g_log_file);
 	return run == M64ERR_SUCCESS ? 0 : 5;

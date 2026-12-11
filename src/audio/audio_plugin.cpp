@@ -114,6 +114,7 @@ EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *ctx, void (*
 	if (ConfigOpenSection && ConfigOpenSection("Audio-Reality", &section) == M64ERR_SUCCESS)
 	{
 		ConfigSetDefaultInt(section, "Volume", 80, "Volume, 0-100");
+		ConfigSetDefaultBool(section, "Mute", false, "Start with the sound muted");
 		ConfigSetDefaultBool(section, "Silent", false, "Do not open an audio device (automated tests)");
 	}
 	return M64ERR_SUCCESS;
@@ -148,6 +149,7 @@ EXPORT int CALL RomOpen(void)
 	{
 		g_volume = std::clamp(ConfigGetParamInt(section, "Volume"), 0, 100);
 		g_silent = ConfigGetParamBool(section, "Silent");
+		g_muted = ConfigGetParamBool(section, "Mute");
 	}
 	open_device();
 	return 1;

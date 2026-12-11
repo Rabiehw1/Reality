@@ -1,8 +1,12 @@
 // Reality input: N64 controllers from SDL2 game controllers and the keyboard.
 //
-// Default layout for Xbox-style pads (left stick and D-pad as on the N64):
-//   A -> A, X -> B, B -> B, Left trigger -> Z, Left/Right bumper -> L/R,
-//   Right stick and Y -> C buttons (Y = C-up), Start -> Start.
+// Each port's buttons are set in [Input-Reality-PortN] (Arcadia edits them); the
+// left stick is the N64 stick and the right stick always works as the C buttons.
+// Default layout for Xbox-style pads: A -> A, X -> B, Left trigger -> Z,
+//   Left/Right bumper -> L/R, Y -> C-up, Start -> Start, D-pad -> D-pad.
+// Paks per port in [Input-Reality] PortN: auto picks the Rumble Pak for games
+// that use it (from the ROM database) and the Controller Pak otherwise.
+// Hotkeys: Back + Start quits, Back + LB / RB saves / loads the state.
 // Keyboard (port 1): arrows = stick, X = A, C = B, Z = Z, A/S = L/R,
 //   I/J/K/L = C buttons, Enter = Start.
 //
@@ -14,10 +18,13 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
+#include <string>
 
 #define M64P_PLUGIN_PROTOTYPES 1
 #include "m64p_common.h"
 #include "m64p_config.h"
+#include "m64p_frontend.h"
 #include "m64p_plugin.h"
 #include "m64p_types.h"
 
@@ -29,12 +36,39 @@ namespace
 constexpr int kPorts = 4;
 void (*g_debug)(void *, int, const char *) = nullptr;
 void *g_debug_ctx = nullptr;
+ptr_CoreDoCommand g_core_command = nullptr;
+ptr_ConfigOpenSection g_open_section = nullptr;
+ptr_ConfigGetParamString g_get_string = nullptr;
+ptr_ConfigGetParamFloat g_get_float = nullptr;
+ptr_ConfigGetParamBool g_get_bool = nullptr;
+ptr_ConfigSetDefaultString g_default_string = nullptr;
+ptr_ConfigSetDefaultFloat g_default_float = nullptr;
 CONTROL *g_controls = nullptr;
 SDL_GameController *g_pads[kPorts] = {};
-int g_pak = PLUGIN_MEMPAK;
 float g_deadzone = 0.15f;
 BUTTONS g_scripted[kPorts];   // automated tests: buttons forced by the front end
 bool g_has_scripted = false;
+
+// N64 controls a pad button (or trigger) can be bound to, in config key order.
+enum Action { A, B, Z, Start, L, R, DUp, DDown, DLeft, DRight, CUp, CDown, CLeft, CRight, kActions };
+constexpr const char *kActionKeys[kActions] = {"A", "B", "Z", "Start", "L", "R", "DUp", "DDown", "DLeft", "DRight",
+                                               "CUp", "CDown", "CLeft", "CRight"};
+// Defaults use SDL's controller names: Xbox-style layout, N64 B on X (left of A).
+constexpr const char *kActionDefaults[kActions] = {"a", "x", "lefttrigger", "start", "leftshoulder", "rightshoulder",
+                                                   "dpup", "dpdown", "dpleft", "dpright", "y", "none", "none", "none"};
+
+// A binding: a controller button, a trigger, or nothing.
+struct Binding
+{
+	int button = SDL_CONTROLLER_BUTTON_INVALID;
+	int axis = SDL_CONTROLLER_AXIS_INVALID;
+};
+Binding g_bind[kPorts][kActions];
+
+enum class Port { Auto, ControllerPak, RumblePak, NoPak, Disconnected };
+Port g_port[kPorts] = {};
+bool g_game_has_rumble = false;
+bool g_rumbling[kPorts] = {};
 
 void log_message(int level, const char *fmt, ...)
 {
@@ -45,6 +79,67 @@ void log_message(int level, const char *fmt, ...)
 	va_end(args);
 	if (g_debug)
 		g_debug(g_debug_ctx, level, buffer);
+}
+
+Binding parse_binding(const char *name)
+{
+	Binding b;
+	if (!name || !*name || !std::strcmp(name, "none"))
+		return b;
+	b.button = SDL_GameControllerGetButtonFromString(name);
+	if (b.button == SDL_CONTROLLER_BUTTON_INVALID)
+	{
+		const int axis = SDL_GameControllerGetAxisFromString(name);
+		if (axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
+			b.axis = axis;
+		else
+			log_message(M64MSG_WARNING, "input: unknown control \"%s\" in a binding", name);
+	}
+	return b;
+}
+
+Port parse_port(const char *v)
+{
+	if (!v) return Port::Auto;
+	if (!std::strcmp(v, "controller-pak")) return Port::ControllerPak;
+	if (!std::strcmp(v, "rumble-pak")) return Port::RumblePak;
+	if (!std::strcmp(v, "no-pak")) return Port::NoPak;
+	if (!std::strcmp(v, "disconnected")) return Port::Disconnected;
+	return Port::Auto;
+}
+
+// Registers defaults and reads the settings; called at startup and when a game starts.
+void load_settings()
+{
+	if (!g_open_section)
+		return;
+	m64p_handle section = nullptr;
+	if (g_open_section("Input-Reality", &section) == M64ERR_SUCCESS)
+	{
+		g_default_float(section, "Deadzone", 0.15f, "Analog stick deadzone, 0-0.5");
+		for (int i = 0; i < kPorts; i++)
+		{
+			const std::string key = "Port" + std::to_string(i + 1);
+			g_default_string(section, key.c_str(), "auto",
+			                 "auto (Rumble Pak for games that use it, else Controller Pak), controller-pak, "
+			                 "rumble-pak, no-pak or disconnected");
+			g_port[i] = parse_port(g_get_string(section, key.c_str()));
+		}
+		g_deadzone = std::clamp(g_get_float(section, "Deadzone"), 0.0f, 0.5f);
+	}
+	for (int i = 0; i < kPorts; i++)
+	{
+		const std::string name = "Input-Reality-Port" + std::to_string(i + 1);
+		if (g_open_section(name.c_str(), &section) != M64ERR_SUCCESS)
+			continue;
+		for (int a = 0; a < kActions; a++)
+		{
+			g_default_string(section, kActionKeys[a], kActionDefaults[a],
+			                 "SDL controller button or trigger (a, b, x, y, start, leftshoulder, rightshoulder, "
+			                 "lefttrigger, righttrigger, dpup, ...) or none");
+			g_bind[i][a] = parse_binding(g_get_string(section, kActionKeys[a]));
+		}
+	}
 }
 
 void open_pads()
@@ -71,7 +166,7 @@ void open_pads()
 			continue;
 		for (int port = 0; port < kPorts; port++)
 		{
-			if (!g_pads[port])
+			if (!g_pads[port] && g_port[port] != Port::Disconnected)
 			{
 				g_pads[port] = SDL_GameControllerOpen(i);
 				if (g_pads[port])
@@ -94,29 +189,80 @@ int stick_value(Sint16 raw)
 	return std::clamp(int(std::lround(v * 80.0f)), -80, 80);
 }
 
-void read_pad(SDL_GameController *p, BUTTONS &b)
+bool held(SDL_GameController *p, const Binding &b)
 {
+	if (b.button != SDL_CONTROLLER_BUTTON_INVALID)
+		return SDL_GameControllerGetButton(p, SDL_GameControllerButton(b.button)) != 0;
+	if (b.axis != SDL_CONTROLLER_AXIS_INVALID)
+		return SDL_GameControllerGetAxis(p, SDL_GameControllerAxis(b.axis)) > 16000;
+	return false;
+}
+
+// Back + Start quits, Back + left/right bumper saves/loads the state.
+// While Back is held the pad sends nothing to the game.
+bool hotkeys(SDL_GameController *p)
+{
+	static bool armed = true;
+	if (!SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_BACK))
+	{
+		armed = true;
+		return false;
+	}
 	auto btn = [&](SDL_GameControllerButton x) { return SDL_GameControllerGetButton(p, x) != 0; };
+	const bool start = btn(SDL_CONTROLLER_BUTTON_START), lb = btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER),
+	           rb = btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+	if (armed && g_core_command && (start || lb || rb))
+	{
+		armed = false;
+		if (start)
+			g_core_command(M64CMD_STOP, 0, nullptr);
+		else if (lb)
+			g_core_command(M64CMD_STATE_SAVE, 0, nullptr);
+		else
+			g_core_command(M64CMD_STATE_LOAD, 0, nullptr);
+	}
+	else if (!start && !lb && !rb)
+		armed = true;
+	return true;
+}
+
+void read_pad(int port, SDL_GameController *p, BUTTONS &b)
+{
+	if (hotkeys(p))
+		return;
+	const Binding *k = g_bind[port];
+	b.A_BUTTON |= held(p, k[A]);
+	b.B_BUTTON |= held(p, k[B]);
+	b.Z_TRIG |= held(p, k[Z]);
+	b.START_BUTTON |= held(p, k[Start]);
+	b.L_TRIG |= held(p, k[L]);
+	b.R_TRIG |= held(p, k[R]);
+	b.U_DPAD |= held(p, k[DUp]);
+	b.D_DPAD |= held(p, k[DDown]);
+	b.L_DPAD |= held(p, k[DLeft]);
+	b.R_DPAD |= held(p, k[DRight]);
+	// The right stick always works as the C buttons, as well as any bound buttons.
 	auto axis = [&](SDL_GameControllerAxis x) { return SDL_GameControllerGetAxis(p, x); };
-	b.A_BUTTON |= btn(SDL_CONTROLLER_BUTTON_A);
-	b.B_BUTTON |= btn(SDL_CONTROLLER_BUTTON_X) || btn(SDL_CONTROLLER_BUTTON_B);
-	b.START_BUTTON |= btn(SDL_CONTROLLER_BUTTON_START);
-	b.L_TRIG |= btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
-	b.R_TRIG |= btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) || axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000;
-	b.Z_TRIG |= axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000;
-	b.U_DPAD |= btn(SDL_CONTROLLER_BUTTON_DPAD_UP);
-	b.D_DPAD |= btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
-	b.L_DPAD |= btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
-	b.R_DPAD |= btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
 	const Sint16 rx = axis(SDL_CONTROLLER_AXIS_RIGHTX), ry = axis(SDL_CONTROLLER_AXIS_RIGHTY);
-	b.U_CBUTTON |= ry < -16000 || btn(SDL_CONTROLLER_BUTTON_Y);
-	b.D_CBUTTON |= ry > 16000;
-	b.L_CBUTTON |= rx < -16000;
-	b.R_CBUTTON |= rx > 16000;
+	b.U_CBUTTON |= ry < -16000 || held(p, k[CUp]);
+	b.D_CBUTTON |= ry > 16000 || held(p, k[CDown]);
+	b.L_CBUTTON |= rx < -16000 || held(p, k[CLeft]);
+	b.R_CBUTTON |= rx > 16000 || held(p, k[CRight]);
 	const int x = stick_value(axis(SDL_CONTROLLER_AXIS_LEFTX));
 	const int y = -stick_value(axis(SDL_CONTROLLER_AXIS_LEFTY));
 	if (x) b.X_AXIS = x;
 	if (y) b.Y_AXIS = y;
+}
+
+int pak_for(int port)
+{
+	switch (g_port[port])
+	{
+	case Port::ControllerPak: return PLUGIN_MEMPAK;
+	case Port::RumblePak: return PLUGIN_RUMBLE_PAK;
+	case Port::NoPak: return PLUGIN_NONE;
+	default: return g_game_has_rumble ? PLUGIN_RUMBLE_PAK : PLUGIN_MEMPAK;
+	}
 }
 
 void read_keyboard(BUTTONS &b)
@@ -147,19 +293,16 @@ EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *ctx, void (*
 {
 	g_debug = debug;
 	g_debug_ctx = ctx;
-	auto ConfigOpenSection = (ptr_ConfigOpenSection)GET_PROC(core, "ConfigOpenSection");
-	auto ConfigSetDefaultInt = (ptr_ConfigSetDefaultInt)GET_PROC(core, "ConfigSetDefaultInt");
-	auto ConfigSetDefaultFloat = (ptr_ConfigSetDefaultFloat)GET_PROC(core, "ConfigSetDefaultFloat");
-	auto ConfigGetParamInt = (ptr_ConfigGetParamInt)GET_PROC(core, "ConfigGetParamInt");
-	auto ConfigGetParamFloat = (ptr_ConfigGetParamFloat)GET_PROC(core, "ConfigGetParamFloat");
-	m64p_handle section = nullptr;
-	if (ConfigOpenSection && ConfigOpenSection("Input-Reality", &section) == M64ERR_SUCCESS)
-	{
-		ConfigSetDefaultInt(section, "Pak", 1, "Controller accessory: 0 none, 1 Controller Pak (saves)");
-		ConfigSetDefaultFloat(section, "Deadzone", 0.15f, "Analog stick deadzone, 0-0.5");
-		g_pak = ConfigGetParamInt(section, "Pak") == 0 ? PLUGIN_NONE : PLUGIN_MEMPAK;
-		g_deadzone = std::clamp(ConfigGetParamFloat(section, "Deadzone"), 0.0f, 0.5f);
-	}
+	g_core_command = (ptr_CoreDoCommand)GET_PROC(core, "CoreDoCommand");
+	g_open_section = (ptr_ConfigOpenSection)GET_PROC(core, "ConfigOpenSection");
+	g_get_string = (ptr_ConfigGetParamString)GET_PROC(core, "ConfigGetParamString");
+	g_get_float = (ptr_ConfigGetParamFloat)GET_PROC(core, "ConfigGetParamFloat");
+	g_get_bool = (ptr_ConfigGetParamBool)GET_PROC(core, "ConfigGetParamBool");
+	g_default_string = (ptr_ConfigSetDefaultString)GET_PROC(core, "ConfigSetDefaultString");
+	g_default_float = (ptr_ConfigSetDefaultFloat)GET_PROC(core, "ConfigSetDefaultFloat");
+	if (!g_open_section || !g_get_string || !g_get_float || !g_get_bool || !g_default_string || !g_default_float)
+		return M64ERR_INCOMPATIBLE;
+	load_settings();
 	return M64ERR_SUCCESS;
 }
 
@@ -171,6 +314,7 @@ EXPORT m64p_error CALL PluginShutdown(void)
 			SDL_GameControllerClose(p);
 		p = nullptr;
 	}
+	g_open_section = nullptr;
 	return M64ERR_SUCCESS;
 }
 
@@ -187,14 +331,25 @@ EXPORT m64p_error CALL PluginGetVersion(m64p_plugin_type *type, int *version, in
 EXPORT void CALL InitiateControllers(CONTROL_INFO info)
 {
 	g_controls = info.Controls;
+	load_settings();
+	m64p_handle section = nullptr;
+	g_game_has_rumble = false;
+	if (g_open_section("Reality-Session", &section) == M64ERR_SUCCESS)
+		g_game_has_rumble = g_get_bool(section, "GameHasRumble") != 0;
 	open_pads();
 	for (int i = 0; i < kPorts; i++)
 	{
 		// Port 1 is always connected (keyboard or pad); others when a pad is there.
-		g_controls[i].Present = (i == 0 || g_pads[i]) ? 1 : 0;
+		const bool present = g_port[i] != Port::Disconnected && (i == 0 || g_pads[i]);
+		g_controls[i].Present = present ? 1 : 0;
 		g_controls[i].RawData = 0;
-		g_controls[i].Plugin = g_pak;
+		g_controls[i].Plugin = pak_for(i);
 		g_controls[i].Type = CONT_TYPE_STANDARD;
+		if (present)
+			log_message(M64MSG_INFO, "input: port %d has %s", i + 1,
+			            g_controls[i].Plugin == PLUGIN_RUMBLE_PAK ? "a Rumble Pak"
+			            : g_controls[i].Plugin == PLUGIN_MEMPAK  ? "a Controller Pak"
+			                                                     : "no pak");
 	}
 }
 
@@ -209,7 +364,7 @@ EXPORT void CALL GetKeys(int port, BUTTONS *keys)
 		return;
 	}
 	if (g_pads[port])
-		read_pad(g_pads[port], *keys);
+		read_pad(port, g_pads[port], *keys);
 	if (port == 0)
 		read_keyboard(*keys);
 }
@@ -220,8 +375,28 @@ EXPORT int CALL RomOpen(void)
 	return 1;
 }
 
-EXPORT void CALL RomClosed(void) {}
-EXPORT void CALL ControllerCommand(int, unsigned char *) {}
+EXPORT void CALL RomClosed(void)
+{
+	for (int i = 0; i < kPorts; i++)
+		if (g_pads[i] && g_rumbling[i])
+		{
+			SDL_GameControllerRumble(g_pads[i], 0, 0, 0);
+			g_rumbling[i] = false;
+		}
+}
+
+// The core sends Rumble Pak writes here: a pak write (0x03) to 0xC000 with the motor state.
+EXPORT void CALL ControllerCommand(int port, unsigned char *cmd)
+{
+	if (port < 0 || port >= kPorts || !cmd || !g_pads[port] || cmd[2] != 0x03 || cmd[3] < 0xc0)
+		return;
+	const bool on = cmd[5] != 0;
+	if (on == g_rumbling[port])
+		return;
+	g_rumbling[port] = on;
+	// A long duration: the game turns the motor off itself.
+	SDL_GameControllerRumble(g_pads[port], on ? 0xc000 : 0, on ? 0xc000 : 0, on ? 5000 : 0);
+}
 EXPORT void CALL ReadController(int, unsigned char *) {}
 EXPORT void CALL SDL_KeyDown(int, int) {}
 EXPORT void CALL SDL_KeyUp(int, int) {}
