@@ -494,8 +494,6 @@ EXPORT void CALL ProcessRDPList(void)
 		const size_t len = size_t(command_length(id)) * 2;
 		if (pos + len > g_cmd_words.size())
 			break;
-		if (id >= 8)
-			processor.enqueue_command(unsigned(len), &g_cmd_words[pos]);
 		if (id == 0x29) // SyncFull: the game waits for the frame; make RDRAM coherent first.
 		{
 			*g_gfx.MI_INTR_REG |= MI_INTR_DP;
