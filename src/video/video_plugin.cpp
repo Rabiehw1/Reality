@@ -498,7 +498,6 @@ EXPORT void CALL ProcessRDPList(void)
 			processor.enqueue_command(unsigned(len), &g_cmd_words[pos]);
 		if (id == 0x29) // SyncFull: the game waits for the frame; make RDRAM coherent first.
 		{
-			processor.wait_for_timeline(processor.signal_timeline());
 			*g_gfx.MI_INTR_REG |= MI_INTR_DP;
 			g_gfx.CheckInterrupts();
 		}

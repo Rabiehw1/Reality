@@ -2,7 +2,7 @@ name: Reality Windows VI diagnostics
 on:
   push:
     branches:
-      - compat/remaining-rsp-dma-trace
+      - compat/remaining-rdp-isolation
 permissions:
   contents: read
 jobs:
