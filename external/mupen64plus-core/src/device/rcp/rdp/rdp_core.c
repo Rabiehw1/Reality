@@ -34,17 +34,9 @@ static void update_dpc_status(struct rdp_core* dp, uint32_t w)
     if (w & DPC_CLR_XBUS_DMEM_DMA) dp->dpc_regs[DPC_STATUS_REG] &= ~DPC_STATUS_XBUS_DMEM_DMA;
     if (w & DPC_SET_XBUS_DMEM_DMA) dp->dpc_regs[DPC_STATUS_REG] |= DPC_STATUS_XBUS_DMEM_DMA;
 
-    /* clear / set freeze */
-    if (w & DPC_CLR_FREEZE)
-    {
-        dp->dpc_regs[DPC_STATUS_REG] &= ~DPC_STATUS_FREEZE;
-
-        if (dp->do_on_unfreeze & DELAY_DP_INT)
-            signal_rcp_interrupt(dp->mi, MI_INTR_DP);
-        if (dp->do_on_unfreeze & DELAY_UPDATESCREEN)
-            gfx.updateScreen();
-        dp->do_on_unfreeze = 0;
-    }
+    /* Commands written while frozen remain pending until the freeze clears. */
+    int was_frozen = dp->dpc_regs[DPC_STATUS_REG] & DPC_STATUS_FREEZE;
+    if (w & DPC_CLR_FREEZE) dp->dpc_regs[DPC_STATUS_REG] &= ~DPC_STATUS_FREEZE;
     if (w & DPC_SET_FREEZE) dp->dpc_regs[DPC_STATUS_REG] |= DPC_STATUS_FREEZE;
 
     /* clear / set flush */
@@ -53,6 +45,22 @@ static void update_dpc_status(struct rdp_core* dp, uint32_t w)
 
     /* clear clock counter */
     if (w & DPC_CLR_CLOCK_CTR) dp->dpc_regs[DPC_CLOCK_REG] = 0;
+
+    if (was_frozen && !(dp->dpc_regs[DPC_STATUS_REG] & DPC_STATUS_FREEZE))
+    {
+        unsigned char delayed = dp->do_on_unfreeze;
+        dp->do_on_unfreeze = 0;
+        if (dp->dpc_regs[DPC_CURRENT_REG] != dp->dpc_regs[DPC_END_REG])
+        {
+            unprotect_framebuffers(&dp->fb);
+            gfx.processRDPList();
+            protect_framebuffers(&dp->fb);
+        }
+        if ((delayed & DELAY_DP_INT) || (dp->mi->regs[MI_INTR_REG] & MI_INTR_DP))
+            signal_rcp_interrupt(dp->mi, MI_INTR_DP);
+        if (delayed & DELAY_UPDATESCREEN)
+            gfx.updateScreen();
+    }
 }
 
 

@@ -175,6 +175,7 @@ static void MT_CMD_STATUS(unsigned int rt)
     if (SR[rt] & 0xFFFFFD80ul) /* unsupported or reserved bits */
         message("MTC0\nCMD_STATUS");
     DPC_STATUS_REG = GET_RSP_INFO(DPC_STATUS_REG);
+    const u32 was_frozen = *DPC_STATUS_REG & 2u;
 
     *DPC_STATUS_REG &= ~(!!(SR[rt] & 0x00000001) << 0);
     *DPC_STATUS_REG |=  (!!(SR[rt] & 0x00000002) << 0);
@@ -187,6 +188,11 @@ static void MT_CMD_STATUS(unsigned int rt)
  /* GET_RCP_REG(DPC_PIPEBUSY_REG) &= !(SR[rt] & 0x00000080) ? ~0u : 0u; */
  /* GET_RCP_REG(DPC_BUFBUSY_REG)  &= !(SR[rt] & 0x00000100) ? ~0u : 0u; */
     GET_RCP_REG(DPC_CLOCK_REG)    &= !(SR[rt] & 0x00000200) ? ~0u : 0u;
+
+    /* A freeze cleared by RSP microcode has the same effect as a CPU clear. */
+    if (was_frozen && !(*DPC_STATUS_REG & 2u)
+     && GET_RCP_REG(DPC_CURRENT_REG) != GET_RCP_REG(DPC_END_REG))
+        GBI_phase();
     return;
 }
 static void MT_CMD_CLOCK(unsigned int rt)
