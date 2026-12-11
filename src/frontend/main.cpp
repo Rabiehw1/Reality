@@ -614,6 +614,7 @@ int main(int argc, char **argv)
 		logf("title: %s (%s), save type %d%s", settings.goodname, settings.MD5, settings.savetype,
 		     settings.rumble ? ", uses the Rumble Pak" : "");
 		set_bool("Reality-Session", "GameHasRumble", settings.rumble != 0);
+		set_bool("Reality-Session", "GameUsesControllerPak", settings.mempak != 0);
 	}
 
 	for (auto &p : plugins)

@@ -68,6 +68,7 @@ Binding g_bind[kPorts][kActions];
 enum class Port { Auto, ControllerPak, RumblePak, NoPak, Disconnected };
 Port g_port[kPorts] = {};
 bool g_game_has_rumble = false;
+bool g_game_uses_controller_pak = false;
 bool g_rumbling[kPorts] = {};
 
 void log_message(int level, const char *fmt, ...)
@@ -261,7 +262,7 @@ int pak_for(int port)
 	case Port::ControllerPak: return PLUGIN_MEMPAK;
 	case Port::RumblePak: return PLUGIN_RUMBLE_PAK;
 	case Port::NoPak: return PLUGIN_NONE;
-	default: return g_game_has_rumble ? PLUGIN_RUMBLE_PAK : PLUGIN_MEMPAK;
+	default: return g_game_has_rumble && !g_game_uses_controller_pak ? PLUGIN_RUMBLE_PAK : PLUGIN_MEMPAK;
 	}
 }
 
@@ -334,8 +335,12 @@ EXPORT void CALL InitiateControllers(CONTROL_INFO info)
 	load_settings();
 	m64p_handle section = nullptr;
 	g_game_has_rumble = false;
+	g_game_uses_controller_pak = false;
 	if (g_open_section("Reality-Session", &section) == M64ERR_SUCCESS)
+	{
 		g_game_has_rumble = g_get_bool(section, "GameHasRumble") != 0;
+		g_game_uses_controller_pak = g_get_bool(section, "GameUsesControllerPak") != 0;
+	}
 	open_pads();
 	for (int i = 0; i < kPorts; i++)
 	{
