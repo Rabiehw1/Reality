@@ -1960,8 +1960,8 @@ PROFILE_MODE void COP2(u32 inst)
 NOINLINE void run_task(void)
 {
     register u32 PC;
-    static struct { u32 pc, opcode, target, words, data, source, offset, read_len, stack, pointer, limit, stack_index; } trace[16384];
-    unsigned int steps = 0;
+    static struct { u32 pc, opcode, target, words, data, source, offset, read_len, stack, pointer, limit, stack_index; } trace[1024];
+    unsigned int steps = 0, commands = 0;
     static int reported = 0;
     u32 instruction_pc;
 
@@ -1973,23 +1973,25 @@ NOINLINE void run_task(void)
         PC = (PC + 0x004);
 EX:
 #endif
-        const unsigned int index = steps % 16384u;
-        trace[index].pc = instruction_pc;
-        trace[index].opcode = inst_word;
-        trace[index].target = SR[2];
-        trace[index].words = SR[25];
-        trace[index].data = SR[27];
-        trace[index].source = SR[19];
-        trace[index].offset = GET_RCP_REG(SP_DRAM_ADDR_REG);
-        trace[index].read_len = GET_RCP_REG(SP_RD_LEN_REG);
-        trace[index].stack = SR[28];
-        trace[index].pointer = SR[24];
-        trace[index].limit = SR[18];
-        trace[index].stack_index = SR[21];
+        if ((inst_word == 0x00400008 && SR[25]) || (inst_word == 0x40930800 && SR[19])) {
+            const unsigned int index = commands++ % 1024u;
+            trace[index].pc = instruction_pc;
+            trace[index].opcode = inst_word;
+            trace[index].target = SR[2];
+            trace[index].words = SR[25];
+            trace[index].data = SR[27];
+            trace[index].source = SR[19];
+            trace[index].offset = GET_RCP_REG(SP_DRAM_ADDR_REG);
+            trace[index].read_len = GET_RCP_REG(SP_RD_LEN_REG);
+            trace[index].stack = SR[28];
+            trace[index].pointer = SR[24];
+            trace[index].limit = SR[18];
+            trace[index].stack_index = SR[21];
+        }
         ++steps;
         if (!reported && (steps == 16777216u || (inst_word == 0x00400008 && SR[2] == 0 && SR[25] != 0))) {
             char line[256];
-            unsigned int i, cursor = steps % 16384u;
+            unsigned int i, cursor = commands % 1024u;
             reported = 1;
             snprintf(line, sizeof line, "RSP trace threshold: task type=%08x ucode=%08x ucode_data=%08x data=%08x data_size=%08x",
                      (unsigned)*(pi32)(DMEM + 0xfc0), (unsigned)*(pi32)(DMEM + 0xfd0),
@@ -2002,9 +2004,9 @@ EX:
                 snprintf(line, sizeof line, "RSP root list %06x: %08x %08x", addr, *(pi32)(DRAM + addr), *(pi32)(DRAM + addr + 4));
                 message(line);
             }
-            for (i = 0; i < 16384; ++i) {
-                const unsigned int row = (cursor + i) % 16384u;
-                if (trace[row].opcode != 0x00400008 && trace[row].opcode != 0x40921000 && trace[row].opcode != 0x40930800 && i < 16256u) continue;
+            for (i = 0; i < 1024; ++i) {
+                const unsigned int row = (cursor + i) % 1024u;
+                if (!trace[row].opcode) continue;
                 snprintf(line, sizeof line, "RSP before dispatch: PC=%03x opcode=%08x r2=%08x r25=%08x r27=%08x r19=%08x dma=%08x len=%08x r28=%08x r24=%08x r18=%08x r21=%08x",
                          (unsigned)trace[row].pc, (unsigned)trace[row].opcode, (unsigned)trace[row].target,
                          (unsigned)trace[row].words, (unsigned)trace[row].data, (unsigned)trace[row].source, (unsigned)trace[row].offset, (unsigned)trace[row].read_len, (unsigned)trace[row].stack, (unsigned)trace[row].pointer, (unsigned)trace[row].limit, (unsigned)trace[row].stack_index);
