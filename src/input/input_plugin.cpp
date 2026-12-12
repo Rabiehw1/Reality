@@ -362,7 +362,7 @@ EXPORT void CALL InitiateControllers(CONTROL_INFO info)
 			continue;
 		}
 		// Port 1 is always connected (keyboard or pad); others when a pad is there.
-		const bool present = g_port[i] != Port::Disconnected && (i == 0 || g_pads[i]);
+		const bool present = g_port[i] != Port::Disconnected && (i == 0 || g_pads[i] || std::getenv("REALITY_TEST_MULTIPORT"));
 		g_controls[i].Present = present ? 1 : 0;
 		g_controls[i].RawData = 0;
 		g_controls[i].Plugin = pak_for(i);

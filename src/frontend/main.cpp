@@ -391,7 +391,15 @@ int vi_hook(unsigned vi)
 		for (const auto &p : g_test.presses)
 			if (vi >= p.frame && vi < p.frame + p.length)
 				value |= p.value;
-		g_scripted_input(0, value);
+		if (std::getenv("REALITY_TEST_MULTIPORT"))
+        {
+            // Start at port one, then exercise one player's controls at a time.
+            const int active = vi < 1200 ? 0 : (vi / 1200 - 1) % 4;
+            for (int port = 0; port < 4; ++port)
+                g_scripted_input(port, port == active ? value : 0);
+        }
+        else
+            g_scripted_input(0, value);
 	}
 	const bool want = !g_test.dump_dir.empty() && vi % g_test.dump_every == 0;
 	if (want)

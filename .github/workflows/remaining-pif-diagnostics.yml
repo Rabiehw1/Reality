@@ -2,7 +2,7 @@ name: Reality Windows PIF diagnostics
 on:
   push:
     branches:
-      - compat/remaining-pif-input-trace
+      - compat/remaining-multiplayer-input
 permissions:
   contents: read
 jobs:
