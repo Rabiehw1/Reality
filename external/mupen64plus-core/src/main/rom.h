@@ -50,6 +50,7 @@ typedef struct _rom_params
 {
    char *cheats;
    m64p_system_type systemtype;
+   unsigned int count_per_op_denom_pot;
    char headername[21];  /* ROM Name as in the header, removing trailing whitespace */
 } rom_params;
 
@@ -111,6 +112,7 @@ typedef struct
    unsigned char players; /* Local players 0-4, 2/3/4 way Netplay indicated by 5/6/7. */
    unsigned char rumble; /* 0 - No, 1 - Yes boolean for rumble support. */
    unsigned char countperop;
+   unsigned char count_per_op_denom_pot;
    unsigned char disableextramem;
    unsigned char transferpak; /* 0 - No, 1 - Yes boolean for transferpak support. */
    unsigned char mempak; /* 0 - No, 1 - Yes boolean for mempak support. */
@@ -135,6 +137,7 @@ typedef struct
 #define ROMDATABASE_ENTRY_BIOPAK        BIT(11)
 #define ROMDATABASE_ENTRY_SIDMADURATION BIT(12)
 #define ROMDATABASE_ENTRY_AIDMAMODIFIER BIT(13)
+#define ROMDATABASE_ENTRY_COUNT_PER_OP_DENOM_POT BIT(14)
 
 typedef struct _romdatabase_search
 {

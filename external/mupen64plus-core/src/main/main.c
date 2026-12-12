@@ -426,7 +426,7 @@ int main_set_core_defaults(void)
     ConfigSetDefaultBool(g_CoreConfig, "NoCompiledJump", 0, "Disable compiled jump commands in dynamic recompiler (should be set to False) ");
     ConfigSetDefaultBool(g_CoreConfig, "DisableExtraMem", 0, "Disable 4MB expansion RAM pack. May be necessary for some games");
     ConfigSetDefaultInt(g_CoreConfig, "CountPerOp", 0, "Force number of cycles per emulated instruction");
-    ConfigSetDefaultInt(g_CoreConfig, "CountPerOpDenomPot", 0, "Reduce number of cycles per update by power of two when set greater than 0 (overclock)");
+    ConfigSetDefaultInt(g_CoreConfig, "CountPerOpDenomPot", 0, "CPU timing divisor exponent (0 uses the ROM database default)");
     ConfigSetDefaultBool(g_CoreConfig, "AutoStateSlotIncrement", 0, "Increment the save state slot after each save operation");
     ConfigSetDefaultInt(g_CoreConfig, "CurrentStateSlot", 0, "Save state slot (0-9) to use when saving/loading the emulator state");
     ConfigSetDefaultBool(g_CoreConfig, "EnableDebugger", 0, "Activate the R4300 debugger when ROM execution begins, if core was built with Debugger support");
@@ -1645,6 +1645,9 @@ m64p_error main_run(void)
 
     if (count_per_op <= 0)
         count_per_op = ROM_SETTINGS.countperop;
+
+    if (count_per_op_denom_pot == 0)
+        count_per_op_denom_pot = ROM_PARAMS.count_per_op_denom_pot;
 
     if (count_per_op_denom_pot > 20)
         count_per_op_denom_pot = 20;
