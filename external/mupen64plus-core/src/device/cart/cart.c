@@ -171,7 +171,7 @@ static void smartmedia_mount_test_card(struct smartmedia_slot* slot)
         return;
     }
     slot->image_size = (uint32_t)size;
-    slot->device_id = size == 0x108000 * 4 ? 0xe3 : 0xe6;
+    slot->device_id = size == 0x108000 * 4 ? 0xe3 : 0xed;
     DebugMessage(M64MSG_INFO, "SmartMedia raw read-only image mounted (%u bytes)",
         slot->image_size);
 }
@@ -320,7 +320,11 @@ void read_cart_smartmedia(void* opaque, uint32_t address, uint32_t* value)
     else if (slot->unlocked == 3) {
         if (reg == 0)
             *value = slot->image_size ? 0x4b : 0x47; /* Ready; card present is active low. */
-        else if (reg == 1) *value = slot->image_size ? 4 : 0; else if (reg == 3 && slot->image_size) *value = smartmedia_data(slot); else if (reg == 2 || reg == 3)
+        else if (reg == 1)
+            *value = slot->image_size ? 4 : 0;
+        else if (reg == 3 && slot->image_size)
+            *value = smartmedia_data(slot);
+        else if (reg == 2 || reg == 3)
             *value = 0xff;
     }
     DebugMessage(M64MSG_VERBOSE, "SmartMedia slot %u register %u read %02x",
@@ -353,7 +357,7 @@ void write_cart_smartmedia(void* opaque, uint32_t address, uint32_t value, uint3
         if (data == ((response >> ((reg - 8) * 8)) & 0xff)) {
             slot->unlocked |= (uint8_t)(1u << (reg - 8));
             if (slot->unlocked == 3)
-                DebugMessage(M64MSG_INFO, "SmartMedia slot %u unlocked (empty)",
+                DebugMessage(M64MSG_INFO, "SmartMedia slot %u unlocked",
                     (unsigned)(slot - cart->smartmedia) + 1);
         }
     }
