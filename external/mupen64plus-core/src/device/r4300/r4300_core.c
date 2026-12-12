@@ -350,6 +350,11 @@ int r4300_read_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64_
 /* Diagnostic for comparing the game's child display-list writes between modes. */
 static void trace_kiwame_dl_write(struct r4300_core* cpu, uint32_t address, uint32_t value, uint32_t mask)
 {
+    if (value == 0xb8000000 && mask == 0xffffffff &&
+        address >= 0x162470 && address < 0x170000 &&
+        getenv("REALITY_TEST_KIWAME_CPU_WRITES") != NULL)
+        DebugMessage(M64MSG_INFO, "Kiwame ENDDL pc=%08x address=%08x",
+            *r4300_pc(cpu), address);
     switch (address) {
     case 0x1621a4:
     case 0x162230:
