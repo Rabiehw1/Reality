@@ -30,6 +30,7 @@
 #include "device/rcp/ri/ri_controller.h"
 #include "device/rdram/rdram.h"
 #include "main/main.h"
+#include "main/rom.h"
 #if defined(PROFILE)
 #include "main/profile.h"
 #endif
@@ -327,7 +328,7 @@ void write_rsp_regs2(void* opaque, uint32_t address, uint32_t value, uint32_t ma
 static int is_direct_rsp_program(const struct rsp_core* sp)
 {
     const uint32_t type = sp->mem[0xfc0 / 4];
-    return type == 0 || type > 7;
+    return ROM_PARAMS.libdragon_ipl3 && (type == 0 || type > 7);
 }
 
 static void run_direct_rsp_program(struct rsp_core* sp)

@@ -8923,7 +8923,7 @@ static int new_recompile_block_impl(int addr)
     source = (u_int *)((uintptr_t)g_dev.rdram.dram+start-(uintptr_t)0x80000000);
     pagelimit = 0x80800000;
   }
-  else if ((start & 0xd0000000u) == 0x90000000u &&
+  else if (ROM_PARAMS.libdragon_ipl3 && (start & 0xd0000000u) == 0x90000000u &&
            rom_address(start) < (g_dev.cart.cart_rom.rom_size & ~(size_t)3)) {
     const u_int offset = rom_address(start);
     source = (u_int *)(g_dev.cart.cart_rom.rom + offset);

@@ -26,6 +26,7 @@
 #include "device/memory/memory.h"
 #include "device/rcp/mi/mi_controller.h"
 #include "device/rcp/rsp/rsp_core.h"
+#include "main/rom.h"
 #include "plugin/plugin.h"
 
 static void update_dpc_status(struct rdp_core* dp, uint32_t w)
@@ -123,7 +124,7 @@ void write_dpc_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mas
         gfx.processRDPList();
         protect_framebuffers(&dp->fb);
         /* DPC_END queues commands. Only a completed SyncFull asserts MI DP. */
-        if (dp->mi->regs[MI_INTR_REG] & MI_INTR_DP)
+        if (!ROM_PARAMS.libdragon_ipl3 || (dp->mi->regs[MI_INTR_REG] & MI_INTR_DP))
             signal_rcp_interrupt(dp->mi, MI_INTR_DP);
         break;
     }

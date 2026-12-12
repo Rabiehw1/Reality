@@ -175,6 +175,21 @@ m64p_error open_rom(const unsigned char* romimage, unsigned int size)
     strcpy(ROM_SETTINGS.MD5, buffer);
 
     /* add some useful properties to ROM_PARAMS */
+    /* The ELF-loading libdragon IPL3 uses direct RSP queues. Keep the
+     * existing OSTask interrupt timing for conventional cartridge bootcode. */
+    static const md5_byte_t libdragon_prod_ipl3[16] = {
+        0xc0, 0x10, 0x68, 0xae, 0x0a, 0x59, 0x96, 0xee,
+        0xe9, 0x5b, 0x1c, 0x67, 0xae, 0x4a, 0xa4, 0x27
+    };
+    ROM_PARAMS.libdragon_ipl3 = 0;
+    if (size >= 0x1000) {
+        md5_byte_t boot_digest[16];
+        const uint8_t* rom = (const uint8_t*)mem_base_u32(g_mem_base, MM_CART_ROM);
+        md5_init(&state);
+        md5_append(&state, rom + 0x40, 0xfc0);
+        md5_finish(&state, boot_digest);
+        ROM_PARAMS.libdragon_ipl3 = memcmp(boot_digest, libdragon_prod_ipl3, sizeof(boot_digest)) == 0;
+    }
     ROM_PARAMS.systemtype = rom_country_code_to_system_type(ROM_HEADER.Country_code);
     ROM_PARAMS.cheats = NULL;
 
