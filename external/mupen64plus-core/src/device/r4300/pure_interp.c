@@ -779,8 +779,20 @@ static void trace_kiwame_menu(struct r4300_core* cpu)
     case 0x80150458:
     case 0x80150460:
     case 0x801504bc:
+    case 0x8014ef90:
+    case 0x8014ef98:
     {
         const int64_t* regs = r4300_regs(cpu);
+        if (pc == 0x80150458 || pc == 0x80150460 ||
+            pc == 0x8014ef90 || pc == 0x8014ef98) {
+            const uint32_t* queue = fast_mem_access(cpu, 0x80058d00);
+            const uint32_t* mailbox = fast_mem_access(cpu, 0x80058c74);
+            const uint32_t* frame = fast_mem_access(cpu, 0x80058cb4);
+            if (queue != NULL && mailbox != NULL && frame != NULL)
+                DebugMessage(M64MSG_INFO,
+                    "Kiwame queue pc=%08x a0=%08x pending=%u first=%u msg=%08x gfxbuf=%08x",
+                    pc, (uint32_t)regs[4], queue[2], queue[3], mailbox[0], frame[0]);
+        }
         DebugMessage(M64MSG_INFO, "Kiwame flow pc=%08x v0=%08x s0=%08x sp=%08x ra=%08x",
             pc, (uint32_t)regs[2], (uint32_t)regs[16], (uint32_t)regs[29], (uint32_t)regs[31]);
         break;

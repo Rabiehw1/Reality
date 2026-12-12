@@ -356,6 +356,11 @@ static void trace_kiwame_dl_write(struct r4300_core* cpu, uint32_t address, uint
         DebugMessage(M64MSG_INFO, "Kiwame ENDDL pc=%08x address=%08x",
             *r4300_pc(cpu), address);
     switch (address) {
+    case 0x058c74:
+    case 0x058cb4:
+    case 0x058d00:
+    case 0x058d08:
+    case 0x058d0c:
     case 0x1621a4:
     case 0x162230:
     case 0x1622dc:
