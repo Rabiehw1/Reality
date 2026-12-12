@@ -26,6 +26,8 @@
 #define __STDC_FORMAT_MACROS
 #include <inttypes.h>
 
+#include <stdlib.h>
+
 #include "api/callbacks.h"
 #include "api/debugger.h"
 #include "api/m64p_types.h"
@@ -58,7 +60,9 @@ static void InterpretOpcode(struct r4300_core* r4300);
       { \
         r4300->interp_PC.addr += 4; \
         r4300->delay_slot=1; \
-        InterpretOpcode(r4300); \
+        if (trace_menu)
+       trace_kiwame_menu(r4300);
+     InterpretOpcode(r4300); \
         cp0_update_count(r4300); \
         r4300->delay_slot=0; \
         if (take_jump && !r4300->skip_jump) \
@@ -752,11 +756,41 @@ void InterpretOpcode(struct r4300_core* r4300)
 	} /* switch ((op >> 26) & 0x3F) */
 }
 
+static void trace_kiwame_menu(struct r4300_core* cpu)
+{
+    const uint32_t pc = *r4300_pc(cpu);
+    switch (pc) {
+    case 0x8014eea8:
+    case 0x8014eeb4:
+    case 0x8014eee8:
+    case 0x8014f7e0:
+    case 0x8014fc40:
+    case 0x8014ed8c:
+    case 0x8014ef08:
+    case 0x8014f1d4:
+    case 0x8014f3ac:
+    case 0x8014f594:
+    case 0x8014f748:
+    case 0x8014f804:
+    case 0x8014f9ec:
+    case 0x8014fba0:
+    case 0x8014fc60:
+    {
+        const int64_t* regs = r4300_regs(cpu);
+        DebugMessage(M64MSG_INFO, "Kiwame flow pc=%08x v0=%08x s0=%08x sp=%08x ra=%08x",
+            pc, (uint32_t)regs[2], (uint32_t)regs[16], (uint32_t)regs[29], (uint32_t)regs[31]);
+        break;
+    }
+    }
+}
+
 void run_pure_interpreter(struct r4300_core* r4300)
 {
    *r4300_stop(r4300) = 0;
    *r4300_pc_struct(r4300) = &r4300->interp_PC;
    *r4300_pc(r4300) = r4300->cp0.last_addr = r4300->start_address;
+
+   const int trace_menu = getenv("REALITY_TEST_KIWAME_FLOW") != NULL;
 
    while (!*r4300_stop(r4300))
    {
@@ -766,6 +800,8 @@ void run_pure_interpreter(struct r4300_core* r4300)
 #ifdef DBG
      if (g_DebuggerActive) update_debugger(*r4300_pc(r4300));
 #endif
+     if (trace_menu)
+       trace_kiwame_menu(r4300);
      InterpretOpcode(r4300);
    }
 }
