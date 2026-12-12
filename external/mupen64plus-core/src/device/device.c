@@ -1,3 +1,4 @@
+#include "api/callbacks.h"
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  *   Mupen64plus - device.c                                                *
  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
@@ -37,14 +38,28 @@
 #define ARRAY_SIZE(x) (sizeof(x)/sizeof((x)[0]))
 
 
+
+static void trace_smartmedia_access(const char* operation, uint32_t address,
+                                    uint32_t value, uint32_t mask)
+{
+    static unsigned int remaining = 300;
+    if (address < 0x0fe70000 || address > 0x0fe7017f || remaining == 0)
+        return;
+    --remaining;
+    DebugMessage(M64MSG_INFO, "SmartMedia %s addr=%08x value=%08x mask=%08x",
+        operation, address, value, mask);
+}
+
 static void read_open_bus(void* opaque, uint32_t address, uint32_t* value)
 {
     *value = (address & 0xffff);
     *value |= (*value << 16);
+    trace_smartmedia_access("read", address, *value, 0xffffffff);
 }
 
 static void write_open_bus(void* opaque, uint32_t address, uint32_t value, uint32_t mask)
 {
+    trace_smartmedia_access("write", address, value, mask);
 }
 
 static void get_pi_dma_handler(struct cart* cart, struct dd_controller* dd, uint32_t address, void** opaque, const struct pi_dma_handler** handler)
