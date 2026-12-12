@@ -347,6 +347,26 @@ int r4300_read_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64_
     return 1;
 }
 
+/* Diagnostic for comparing the game's child display-list writes between modes. */
+static void trace_kiwame_dl_write(struct r4300_core* cpu, uint32_t address, uint32_t value, uint32_t mask)
+{
+    switch (address) {
+    case 0x1621a4:
+    case 0x162230:
+    case 0x1622dc:
+    case 0x165f38:
+    case 0x165f3c:
+    case 0x167a70:
+    case 0x167a74:
+    case 0x167a78:
+    case 0x167a7c:
+        if (mask != 0 && getenv("REALITY_TEST_KIWAME_CPU_WRITES") != NULL)
+            DebugMessage(M64MSG_INFO, "Kiwame store pc=%08x address=%08x value=%08x mask=%08x",
+                *r4300_pc(cpu), address, value, mask);
+        break;
+    }
+}
+
 /* Write aligned word to memory.
  * address may not be word-aligned for byte or hword accesses.
  * Alignment is taken care of when calling mem handler.
@@ -368,6 +388,7 @@ int r4300_write_aligned_word(struct r4300_core* r4300, uint32_t address, uint32_
 
     address &= UINT32_C(0x1ffffffc);
 
+    trace_kiwame_dl_write(r4300, address, value, mask);
     mem_write32(mem_get_handler(r4300->mem, address), address & ~UINT32_C(3), value, mask);
 
     return 1;
@@ -399,6 +420,8 @@ int r4300_write_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64
     address &= UINT32_C(0x1ffffffc);
 
     const struct mem_handler* handler = mem_get_handler(r4300->mem, address);
+    trace_kiwame_dl_write(r4300, address, (uint32_t)(value >> 32), (uint32_t)(mask >> 32));
+    trace_kiwame_dl_write(r4300, address + 4, (uint32_t)value, (uint32_t)mask);
     mem_write32(handler, address + 0, value >> 32,      mask >> 32);
     mem_write32(handler, address + 4, (uint32_t) value, (uint32_t) mask      );
 
