@@ -35,6 +35,7 @@
 #include "main/profile.h"
 #endif
 #include "plugin/plugin.h"
+#include "osal/files.h"
 #include "api/callbacks.h"
 
 static void do_sp_dma(struct rsp_core* sp, const struct sp_dma* dma)
@@ -351,6 +352,17 @@ static void trace_gfx_task(struct rsp_core* sp)
         if (sequence >= 370 && sequence <= 374) {
             trace_gfx_range(ram, bytes, addr, size < 512 ? size : 512);
             if (sequence == 373) {
+                const char* path = getenv("REALITY_TEST_GFX_TASK_DUMP");
+                if (path != NULL) {
+                    FILE* file = osal_file_open(path, "wbx");
+                    if (file != NULL) {
+                        const size_t mem_written = fwrite(ram, 1, bytes, file);
+                        const size_t sp_written = fwrite(sp->mem, 1, 0x2000, file);
+                        fclose(file);
+                        DebugMessage(M64MSG_INFO, "GFX capture RAM=%zu SP=%zu",
+                            mem_written, sp_written);
+                    }
+                }
                 trace_gfx_range(ram, bytes, 0x00168000, 0x8000);
                 trace_gfx_range(ram, bytes, 0x00227d00, 0x80);
             }
