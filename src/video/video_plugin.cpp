@@ -111,9 +111,19 @@ struct Settings
 	int window_width = 960;
 	int window_height = 720;
 	int upscale = 1;          // 1, 2, 4 or 8
-	bool vi_filters = true;   // the console's own video filters (anti-aliasing, dither filter)
+	bool vi_filters = true;   // master switch for the console's own video filters
+	bool vi_aa = true, vi_dither_filter = true, vi_divot_filter = true, vi_gamma_dither = true;
+	bool vi_scale = true, vi_serrate = true;
 	bool crop_overscan = false;
+	int downscale_steps = 0;
+	bool upscale_deinterlacing = true;
+	bool persist_frame = true;
 	bool vsync = true;
+	bool native_texture_lod = false;
+	bool native_resolution_tex_rect = true;
+	bool super_sampled_readback = false;
+	bool super_sampled_dither = true;
+	bool synchronous_rdp = true;
 } g_settings;
 
 void load_settings()
@@ -128,6 +138,32 @@ void load_settings()
 	ConfigSetDefaultBool(g_config, "VIFilters", true, "Apply the console's video output filters");
 	ConfigSetDefaultBool(g_config, "CropOverscan", false, "Crop the black overscan border");
 	ConfigSetDefaultBool(g_config, "VSync", true, "Wait for the display's refresh");
+	// ParaLLEl-RDP's own options.
+	ConfigSetDefaultBool(g_config, "VIAntiAliasing", true,
+	                     "The console's anti-aliasing of polygon edges at video output (with VIFilters on)");
+	ConfigSetDefaultBool(g_config, "VIDitherFilter", true,
+	                     "The console's dither filter, which smooths 16-bit colour banding (with VIFilters on)");
+	ConfigSetDefaultBool(g_config, "VIDivotFilter", true,
+	                     "The console's divot filter, which removes single-pixel gaps on edges (with VIFilters on)");
+	ConfigSetDefaultBool(g_config, "VIGammaDither", true, "The console's gamma dithering (with VIFilters on)");
+	ConfigSetDefaultBool(g_config, "VIScale", true, "Scale the picture as the console's video interface does");
+	ConfigSetDefaultBool(g_config, "VISerrate", true, "Interlaced output in games that use it");
+	ConfigSetDefaultInt(g_config, "DownscaleSteps", 0,
+	                    "Halve an upscaled picture this many times before display (0-3); sharper anti-aliasing");
+	ConfigSetDefaultBool(g_config, "UpscaleDeinterlacing", true,
+	                     "Deinterlace by upscaling each field (off: weave, only for test suites)");
+	ConfigSetDefaultBool(g_config, "PersistFrameOnInvalidInput", true,
+	                     "Keep showing the last picture when a game briefly sets an invalid video mode");
+	ConfigSetDefaultBool(g_config, "NativeTextureLOD", false,
+	                     "Choose mipmap levels as at native resolution when upscaling (fixes some games' textures)");
+	ConfigSetDefaultBool(g_config, "NativeResolutionTexRect", true,
+	                     "Draw 2D rectangles at native resolution when upscaling (avoids filtering seams)");
+	ConfigSetDefaultBool(g_config, "SuperSampledReadback", false,
+	                     "When upscaling, let games read back the full-resolution picture (slower)");
+	ConfigSetDefaultBool(g_config, "SuperSampledDither", true, "When upscaling, dither at the higher resolution");
+	ConfigSetDefaultBool(g_config, "SynchronousRDP", true,
+	                     "Wait for the GPU when a game syncs the graphics chip (accurate; off is faster but "
+	                     "breaks games that read their own frames)");
 	g_settings.headless = ConfigGetParamBool(g_config, "Headless");
 	g_settings.fullscreen = ConfigGetParamBool(g_config, "Fullscreen");
 	g_settings.window_width = std::max(320, ConfigGetParamInt(g_config, "WindowWidth"));
@@ -137,6 +173,20 @@ void load_settings()
 	g_settings.vi_filters = ConfigGetParamBool(g_config, "VIFilters");
 	g_settings.crop_overscan = ConfigGetParamBool(g_config, "CropOverscan");
 	g_settings.vsync = ConfigGetParamBool(g_config, "VSync");
+	g_settings.vi_aa = ConfigGetParamBool(g_config, "VIAntiAliasing");
+	g_settings.vi_dither_filter = ConfigGetParamBool(g_config, "VIDitherFilter");
+	g_settings.vi_divot_filter = ConfigGetParamBool(g_config, "VIDivotFilter");
+	g_settings.vi_gamma_dither = ConfigGetParamBool(g_config, "VIGammaDither");
+	g_settings.vi_scale = ConfigGetParamBool(g_config, "VIScale");
+	g_settings.vi_serrate = ConfigGetParamBool(g_config, "VISerrate");
+	g_settings.downscale_steps = std::clamp(ConfigGetParamInt(g_config, "DownscaleSteps"), 0, 3);
+	g_settings.upscale_deinterlacing = ConfigGetParamBool(g_config, "UpscaleDeinterlacing");
+	g_settings.persist_frame = ConfigGetParamBool(g_config, "PersistFrameOnInvalidInput");
+	g_settings.native_texture_lod = ConfigGetParamBool(g_config, "NativeTextureLOD");
+	g_settings.native_resolution_tex_rect = ConfigGetParamBool(g_config, "NativeResolutionTexRect");
+	g_settings.super_sampled_readback = ConfigGetParamBool(g_config, "SuperSampledReadback");
+	g_settings.super_sampled_dither = ConfigGetParamBool(g_config, "SuperSampledDither");
+	g_settings.synchronous_rdp = ConfigGetParamBool(g_config, "SynchronousRDP");
 }
 
 // Window system glue: the core's video extension owns the SDL window and gives us a
@@ -223,6 +273,14 @@ void (*g_render_callback)(int) = nullptr;
 int (*g_vi_hook)(unsigned vi) = nullptr;
 unsigned g_vi_count = 0;
 
+void apply_quirks(RDP::CommandProcessor &p)
+{
+	RDP::Quirks quirks;
+	quirks.set_native_texture_lod(g_settings.native_texture_lod);
+	quirks.set_native_resolution_tex_rect(g_settings.native_resolution_tex_rect);
+	p.set_quirks(quirks);
+}
+
 bool create_processor(Renderer &r)
 {
 	// ParaLLEl-RDP imports the emulated RDRAM directly into the GPU's address space,
@@ -244,8 +302,10 @@ bool create_processor(Renderer &r)
 	case 8: flags |= RDP::COMMAND_PROCESSOR_FLAG_UPSCALING_8X_BIT; break;
 	default: break;
 	}
-	if (g_settings.upscale > 1)
+	if (g_settings.upscale > 1 && g_settings.super_sampled_dither)
 		flags |= RDP::COMMAND_PROCESSOR_FLAG_SUPER_SAMPLED_DITHER_BIT;
+	if (g_settings.upscale > 1 && g_settings.super_sampled_readback)
+		flags |= RDP::COMMAND_PROCESSOR_FLAG_SUPER_SAMPLED_READ_BACK_BIT;
 
 	r.processor = std::make_unique<RDP::CommandProcessor>(*r.active_device, reinterpret_cast<void *>(aligned_base),
 	                                                      offset, rdram_size, rdram_size / 2, flags);
@@ -257,6 +317,7 @@ bool create_processor(Renderer &r)
 		return false;
 	}
 	(void)span;
+	apply_quirks(*r.processor);
 	return true;
 }
 
@@ -341,12 +402,15 @@ void set_vi_registers(RDP::CommandProcessor &p)
 RDP::ScanoutOptions scanout_options()
 {
 	RDP::ScanoutOptions opts = {};
-	opts.persist_frame_on_invalid_input = true;
-	opts.vi.aa = g_settings.vi_filters;
-	opts.vi.scale = true;
-	opts.vi.dither_filter = g_settings.vi_filters;
-	opts.vi.divot_filter = g_settings.vi_filters;
-	opts.vi.gamma_dither = g_settings.vi_filters;
+	opts.persist_frame_on_invalid_input = g_settings.persist_frame;
+	opts.upscale_deinterlacing = g_settings.upscale_deinterlacing;
+	opts.downscale_steps = unsigned(g_settings.downscale_steps);
+	opts.vi.aa = g_settings.vi_filters && g_settings.vi_aa;
+	opts.vi.scale = g_settings.vi_scale;
+	opts.vi.serrate = g_settings.vi_serrate;
+	opts.vi.dither_filter = g_settings.vi_filters && g_settings.vi_dither_filter;
+	opts.vi.divot_filter = g_settings.vi_filters && g_settings.vi_divot_filter;
+	opts.vi.gamma_dither = g_settings.vi_filters && g_settings.vi_gamma_dither;
 	opts.crop_overscan_pixels = g_settings.crop_overscan ? 8 : 0;
 	return opts;
 }
@@ -542,16 +606,93 @@ bool any_pad_button_down()
 	                keys[SDL_SCANCODE_SPACE]);
 }
 
+// Mupen64Plus stores keyboard hotkeys as SDL 1.2 key numbers; these come from the
+// core's own converter (compiled into this plugin too).
+extern "C" uint16_t sdl_keysym2scancode(uint16_t keysym);
+extern "C" uint16_t sdl_scancode2keysym(uint16_t scancode);
+
+// The settings registry functions the Settings page uses.
+ptr_ConfigListSections ConfigListSections;
+ptr_ConfigListParameters ConfigListParameters;
+ptr_ConfigGetParameter ConfigGetParameter;
+ptr_ConfigSetParameter ConfigSetParameter;
+ptr_ConfigGetParameterHelp ConfigGetParameterHelp;
+ptr_ConfigSaveFile ConfigSaveFile;
+
+// A setting changed in the Settings page: apply what can be applied mid-game.
+void setting_changed(Renderer &r, const std::string &section, const std::string &key)
+{
+	if (section == "Video-Reality")
+	{
+		const bool vsync = g_settings.vsync;
+		load_settings();
+		if (r.wsi && vsync != g_settings.vsync)
+			r.wsi->set_present_mode(g_settings.vsync ? Vulkan::PresentMode::SyncToVBlank
+			                                         : Vulkan::PresentMode::UnlockedMaybeTear);
+		if (r.processor && (key == "NativeTextureLOD" || key == "NativeResolutionTexRect"))
+			apply_quirks(*r.processor);
+	}
+	else if (section == "Audio-Reality")
+	{
+		m64p_handle audio = nullptr;
+		if (ConfigOpenSection("Audio-Reality", &audio) != M64ERR_SUCCESS)
+			return;
+		if (key == "Volume")
+			set_core_state(M64CORE_AUDIO_VOLUME, std::clamp(ConfigGetParamInt(audio, "Volume"), 0, 100));
+		else if (key == "Mute")
+			set_core_state(M64CORE_AUDIO_MUTE, ConfigGetParamBool(audio, "Mute") ? 1 : 0);
+	}
+	else if (section.compare(0, 13, "Input-Reality") == 0)
+	{
+		// The input plugin re-reads its settings when this number changes.
+		m64p_handle session = nullptr;
+		if (ConfigOpenSection("Reality-Session", &session) == M64ERR_SUCCESS)
+		{
+			ConfigSetDefaultInt(session, "InputSettingsVersion", 0, "Bumped when controller settings change");
+			int v = ConfigGetParamInt(session, "InputSettingsVersion") + 1;
+			ConfigSetParameter(session, "InputSettingsVersion", M64TYPE_INT, &v);
+		}
+	}
+	else if (section == "Core" && key == "CurrentStateSlot")
+	{
+		m64p_handle core = nullptr;
+		if (ConfigOpenSection("Core", &core) == M64ERR_SUCCESS)
+			set_core_state(M64CORE_SAVESTATE_SLOT, std::clamp(ConfigGetParamInt(core, "CurrentStateSlot"), 0, 9));
+	}
+}
+
+void connect_settings(Renderer &r)
+{
+	Reality::ConfigApi api;
+	api.list_sections = ConfigListSections;
+	api.open_section = ConfigOpenSection;
+	api.list_parameters = ConfigListParameters;
+	api.get_parameter = ConfigGetParameter;
+	api.set_parameter = ConfigSetParameter;
+	api.get_help = ConfigGetParameterHelp;
+	api.save_file = ConfigSaveFile;
+	api.key_name = [](int keysym) -> std::string {
+		const SDL_Scancode sc = SDL_Scancode(sdl_keysym2scancode(uint16_t(keysym)));
+		if (sc == SDL_SCANCODE_UNKNOWN || sc >= SDL_NUM_SCANCODES)
+			return "Not set";
+		const char *name = SDL_GetScancodeName(sc);
+		return name && *name ? name : std::to_string(keysym);
+	};
+	api.changed = [&r](const std::string &section, const std::string &key) { setting_changed(r, section, key); };
+	r.menu->set_config(api);
+}
+
 // Runs the game menu until it closes. The emulator waits here: this is called from
 // the core's VI callback on the emulation thread, which is also the window's thread.
 void run_menu(Renderer &r)
 {
 	if (!init_menu(r))
 		return;
+	connect_settings(r);
 	log_message(M64MSG_INFO, "game menu opened");
 
 	// The core's own key handling (Esc quits, F5 saves...) is switched off while the
-	// menu is up, so Esc can close the menu.
+	// menu is up, so Esc can close the menu and keys can be captured as hotkeys.
 	SDL_EventFilter core_filter = nullptr;
 	void *core_filter_data = nullptr;
 	SDL_GetEventFilter(&core_filter, &core_filter_data);
@@ -561,50 +702,98 @@ void run_menu(Renderer &r)
 	r.menu->open();
 	const bool arcadia = launched_by_arcadia();
 	Reality::MenuAction after = Reality::MenuAction::None;
-	int stick_x = 0, stick_y = 0; // last left-stick direction, for one move per push
+	int stick_x = 0, stick_y = 0;     // last left-stick direction, for one move per push
+	bool trigger_down[2] = {};        // for capturing a trigger as a button
+	int repeat_dir = 0;               // D-pad held: 1 up, 2 down, 3 left, 4 right
+	Uint32 repeat_at = 0;
+	bool text_input = false;
 	Uint64 last = SDL_GetPerformanceCounter();
 	bool quit = false;
 	while (r.menu->is_open())
 	{
+		const bool capturing = r.menu->capturing();
 		Reality::MenuInput in;
+		auto direction = [&](int dir) {
+			switch (dir)
+			{
+			case 1: in.up = true; break;
+			case 2: in.down = true; break;
+			case 3: in.left = true; break;
+			case 4: in.right = true; break;
+			default: break;
+			}
+		};
 		SDL_Event e;
 		while (SDL_PollEvent(&e))
 		{
 			switch (e.type)
 			{
 			case SDL_QUIT: quit = true; break;
+			case SDL_TEXTINPUT: in.text += e.text.text; break;
+			case SDL_MOUSEWHEEL: in.wheel += float(e.wheel.y); break;
 			case SDL_KEYDOWN:
-				if (e.key.repeat && e.key.keysym.scancode != SDL_SCANCODE_UP &&
-				    e.key.keysym.scancode != SDL_SCANCODE_DOWN && e.key.keysym.scancode != SDL_SCANCODE_LEFT &&
-				    e.key.keysym.scancode != SDL_SCANCODE_RIGHT)
+			{
+				const SDL_Scancode sc = e.key.keysym.scancode;
+				if (!e.key.repeat)
+					in.key = int(sdl_scancode2keysym(uint16_t(sc)));
+				const bool arrow = sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_LEFT ||
+				                   sc == SDL_SCANCODE_RIGHT;
+				if (e.key.repeat && !arrow && sc != SDL_SCANCODE_BACKSPACE)
 					break;
-				switch (e.key.keysym.scancode)
+				switch (sc)
 				{
 				case SDL_SCANCODE_UP: in.up = true; break;
 				case SDL_SCANCODE_DOWN: in.down = true; break;
 				case SDL_SCANCODE_LEFT: in.left = true; break;
 				case SDL_SCANCODE_RIGHT: in.right = true; break;
 				case SDL_SCANCODE_RETURN:
-				case SDL_SCANCODE_KP_ENTER:
-				case SDL_SCANCODE_SPACE: in.accept = true; break;
+				case SDL_SCANCODE_KP_ENTER: in.accept = true; break;
+				case SDL_SCANCODE_SPACE:
+					if (!r.menu->wants_text())
+						in.accept = true;
+					break;
 				case SDL_SCANCODE_ESCAPE:
-				case SDL_SCANCODE_F2:
-				case SDL_SCANCODE_BACKSPACE: in.cancel = true; break;
+				case SDL_SCANCODE_F2: in.cancel = true; break;
+				case SDL_SCANCODE_BACKSPACE:
+					if (r.menu->wants_text())
+						in.backspace = true;
+					else
+						in.cancel = true;
+					break;
+				case SDL_SCANCODE_PAGEUP: in.page_prev = true; break;
+				case SDL_SCANCODE_PAGEDOWN:
+				case SDL_SCANCODE_TAB: in.page_next = true; break;
 				default: break;
 				}
 				break;
+			}
 			case SDL_CONTROLLERBUTTONDOWN:
-				switch (e.cbutton.button)
+			{
+				const auto button = SDL_GameControllerButton(e.cbutton.button);
+				if (button != SDL_CONTROLLER_BUTTON_GUIDE)
+					if (const char *name = SDL_GameControllerGetStringForButton(button))
+						in.pad_control = name;
+				switch (button)
 				{
-				case SDL_CONTROLLER_BUTTON_DPAD_UP: in.up = true; break;
-				case SDL_CONTROLLER_BUTTON_DPAD_DOWN: in.down = true; break;
-				case SDL_CONTROLLER_BUTTON_DPAD_LEFT: in.left = true; break;
-				case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: in.right = true; break;
+				case SDL_CONTROLLER_BUTTON_DPAD_UP: direction(repeat_dir = 1); break;
+				case SDL_CONTROLLER_BUTTON_DPAD_DOWN: direction(repeat_dir = 2); break;
+				case SDL_CONTROLLER_BUTTON_DPAD_LEFT: direction(repeat_dir = 3); break;
+				case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: direction(repeat_dir = 4); break;
 				case SDL_CONTROLLER_BUTTON_A: in.accept = true; break;
 				case SDL_CONTROLLER_BUTTON_B:
 				case SDL_CONTROLLER_BUTTON_GUIDE: in.cancel = true; break;
+				case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: in.page_prev = true; break;
+				case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: in.page_next = true; break;
 				default: break;
 				}
+				if (repeat_dir && button >= SDL_CONTROLLER_BUTTON_DPAD_UP && button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
+					repeat_at = SDL_GetTicks() + 400;
+				break;
+			}
+			case SDL_CONTROLLERBUTTONUP:
+				if (e.cbutton.button >= SDL_CONTROLLER_BUTTON_DPAD_UP &&
+				    e.cbutton.button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
+					repeat_dir = 0;
 				break;
 			case SDL_CONTROLLERAXISMOTION:
 				if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
@@ -614,11 +803,20 @@ void run_menu(Renderer &r)
 					if (dir != held && dir != 0)
 					{
 						if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX)
-							(dir < 0 ? in.left : in.right) = true;
+							direction(dir < 0 ? 3 : 4);
 						else
-							(dir < 0 ? in.up : in.down) = true;
+							direction(dir < 0 ? 1 : 2);
 					}
 					held = dir;
+				}
+				else if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
+				         e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
+				{
+					const int t = e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? 0 : 1;
+					const bool down = e.caxis.value > 16000;
+					if (down && !trigger_down[t])
+						in.pad_control = t == 0 ? "lefttrigger" : "righttrigger";
+					trigger_down[t] = down;
 				}
 				break;
 			default: break;
@@ -629,6 +827,12 @@ void run_menu(Renderer &r)
 			r.menu->close();
 			after = Reality::MenuAction::Quit;
 			break;
+		}
+		// Holding the D-pad repeats, for long lists and numbers.
+		if (repeat_dir && !capturing && SDL_TICKS_PASSED(SDL_GetTicks(), repeat_at))
+		{
+			direction(repeat_dir);
+			repeat_at = SDL_GetTicks() + 70;
 		}
 
 		follow_window_size(r);
@@ -676,10 +880,21 @@ void run_menu(Renderer &r)
 			after = action;
 			break;
 		}
+		// Typing into a text setting needs SDL's text input on.
+		if (r.menu->wants_text() != text_input)
+		{
+			text_input = r.menu->wants_text();
+			if (text_input)
+				SDL_StartTextInput();
+			else
+				SDL_StopTextInput();
+		}
 		present_menu(r);
 		if (!g_settings.vsync)
 			SDL_Delay(15);
 	}
+	if (text_input)
+		SDL_StopTextInput();
 
 	// Keep showing the paused game until the button that closed the menu is let go,
 	// so it does not reach the game.
@@ -728,6 +943,12 @@ EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *context, voi
 	g_debug_callback = debug_callback;
 	g_debug_context = context;
 	CoreDoCommand = (ptr_CoreDoCommand)GET_PROC(core, "CoreDoCommand");
+	ConfigListSections = (ptr_ConfigListSections)GET_PROC(core, "ConfigListSections");
+	ConfigListParameters = (ptr_ConfigListParameters)GET_PROC(core, "ConfigListParameters");
+	ConfigGetParameter = (ptr_ConfigGetParameter)GET_PROC(core, "ConfigGetParameter");
+	ConfigSetParameter = (ptr_ConfigSetParameter)GET_PROC(core, "ConfigSetParameter");
+	ConfigGetParameterHelp = (ptr_ConfigGetParameterHelp)GET_PROC(core, "ConfigGetParameterHelp");
+	ConfigSaveFile = (ptr_ConfigSaveFile)GET_PROC(core, "ConfigSaveFile");
 	ConfigOpenSection = (ptr_ConfigOpenSection)GET_PROC(core, "ConfigOpenSection");
 	ConfigSetDefaultInt = (ptr_ConfigSetDefaultInt)GET_PROC(core, "ConfigSetDefaultInt");
 	ConfigSetDefaultBool = (ptr_ConfigSetDefaultBool)GET_PROC(core, "ConfigSetDefaultBool");
@@ -848,7 +1069,8 @@ EXPORT void CALL ProcessRDPList(void)
 			processor.enqueue_command(unsigned(len), &g_cmd_words[pos]);
 		if (id == 0x29) // SyncFull: the game waits for the frame; make RDRAM coherent first.
 		{
-			processor.wait_for_timeline(processor.signal_timeline());
+			if (g_settings.synchronous_rdp)
+				processor.wait_for_timeline(processor.signal_timeline());
 			*g_gfx.MI_INTR_REG |= MI_INTR_DP;
 			g_gfx.CheckInterrupts();
 		}

@@ -43,6 +43,7 @@ ptr_CoreDoCommand g_core_command = nullptr;
 ptr_ConfigOpenSection g_open_section = nullptr;
 ptr_ConfigGetParamString g_get_string = nullptr;
 ptr_ConfigGetParamFloat g_get_float = nullptr;
+ptr_ConfigGetParameter g_get_parameter = nullptr; // no error message when a setting is missing
 ptr_ConfigGetParamBool g_get_bool = nullptr;
 ptr_ConfigSetDefaultString g_default_string = nullptr;
 ptr_ConfigSetDefaultFloat g_default_float = nullptr;
@@ -304,6 +305,7 @@ EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *ctx, void (*
 	g_get_bool = (ptr_ConfigGetParamBool)GET_PROC(core, "ConfigGetParamBool");
 	g_default_string = (ptr_ConfigSetDefaultString)GET_PROC(core, "ConfigSetDefaultString");
 	g_default_float = (ptr_ConfigSetDefaultFloat)GET_PROC(core, "ConfigSetDefaultFloat");
+	g_get_parameter = (ptr_ConfigGetParameter)GET_PROC(core, "ConfigGetParameter");
 	if (!g_open_section || !g_get_string || !g_get_float || !g_get_bool || !g_default_string || !g_default_float)
 		return M64ERR_INCOMPATIBLE;
 	load_settings();
@@ -379,6 +381,23 @@ EXPORT void CALL GetKeys(int port, BUTTONS *keys)
 	keys->Value = 0;
 	if (port < 0 || port >= kPorts)
 		return;
+	// The game menu's Settings page bumps this when controller settings change.
+	if (port == 0 && g_open_section)
+	{
+		static int seen = 0;
+		m64p_handle session = nullptr;
+		if (g_open_section("Reality-Session", &session) == M64ERR_SUCCESS)
+		{
+			int version = 0;
+			if (g_get_parameter && g_get_parameter(session, "InputSettingsVersion", M64TYPE_INT, &version,
+			                                       sizeof(version)) == M64ERR_SUCCESS &&
+			    version != seen)
+			{
+				seen = version;
+				load_settings();
+			}
+		}
+	}
 	if (port == 3 && g_voice_recognition)
 	{
 		BUTTONS primary{};

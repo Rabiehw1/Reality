@@ -20,12 +20,15 @@ set(IMGUI ${CMAKE_SOURCE_DIR}/external/imgui)
 set(IMGUI_SOURCES ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp)
 
 add_library(reality-video SHARED ${CMAKE_SOURCE_DIR}/src/video/video_plugin.cpp
-    ${CMAKE_SOURCE_DIR}/src/video/game_menu.cpp ${PRDP_SOURCES} ${IMGUI_SOURCES})
+    ${CMAKE_SOURCE_DIR}/src/video/game_menu.cpp ${PRDP_SOURCES} ${IMGUI_SOURCES}
+    # The core's SDL key-number converter, for hotkeys set in the Settings page.
+    ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src/main/sdl_key_converter.c)
 set_target_properties(reality-video PROPERTIES OUTPUT_NAME reality-video PREFIX "")
 target_include_directories(reality-video PRIVATE
     ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src/api
     ${PRDP}/parallel-rdp ${PRDP}/vulkan ${PRDP}/vulkan-headers/include ${PRDP}/volk ${PRDP}/util
-    ${IMGUI} ${CMAKE_SOURCE_DIR}/src/video)
+    ${IMGUI} ${CMAKE_SOURCE_DIR}/src/video
+    ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src)
 
 target_compile_definitions(reality-video PRIVATE VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(reality-video PRIVATE winmm SDL2::SDL2)

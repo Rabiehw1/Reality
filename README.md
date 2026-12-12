@@ -45,7 +45,7 @@ lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 
 | Section | Settings |
 |---|---|
-| `Video-Reality` | `Fullscreen`, `VSync`, `Upscale` (1, 2, 4, 8), `VIFilters` (the console's own anti-aliasing and dither filters), `CropOverscan`, `WindowWidth`, `WindowHeight` |
+| `Video-Reality` | `Fullscreen`, `VSync`, `Upscale` (1, 2, 4, 8), `VIFilters` (the console's own video filters, all together), `CropOverscan`, `WindowWidth`, `WindowHeight`; ParaLLEl-RDP's options: `VIAntiAliasing`, `VIDitherFilter`, `VIDivotFilter`, `VIGammaDither`, `VIScale`, `VISerrate`, `DownscaleSteps` (0-3), `UpscaleDeinterlacing`, `PersistFrameOnInvalidInput`, `NativeTextureLOD`, `NativeResolutionTexRect`, `SuperSampledReadback`, `SuperSampledDither`, `SynchronousRDP` |
 | `Audio-Reality` | `Volume` (0-100), `Mute` |
 | `Input-Reality` | `Port1`-`Port4`: `auto`, `controller-pak`, `rumble-pak`, `no-pak` or `disconnected`; `Deadzone` |
 | `Input-Reality-Port1`-`4` | `A`, `B`, `Z`, `Start`, `L`, `R`, `DUp`/`DDown`/`DLeft`/`DRight`, `CUp`/`CDown`/`CLeft`/`CRight`: an SDL controller button (`a`, `b`, `x`, `y`, `start`, `leftshoulder`, `rightshoulder`, `dpup`, ...), `lefttrigger`, `righttrigger` or `none` |
@@ -67,9 +67,19 @@ lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 
 The controller's **Guide** button, **Back + Start**, or **F2** opens the game menu over the
 paused game: the same Arcadia menu as Titan and Coppermine. It has Resume game, Save state,
-Load state, State slot, Screenshot, Restart game, Full screen, Sound on/off, Fast forward and
-Return to library (or Quit Reality when started on its own). Move with the D-pad, left
-stick, arrow keys or mouse; A or Enter chooses, B, Guide or Esc closes it.
+Load state, Controllers, Settings, State slot, Screenshot, Restart game, Full screen, Sound
+on/off, Fast forward and Return to library (or Quit Reality when started on its own). Move
+with the D-pad, left stick, arrow keys or mouse; A or Enter chooses, B, Guide or Esc closes it.
+
+**Settings** shows every setting in the emulator, straight from Mupen64Plus's settings
+registry, grouped as Video, Audio, Controllers, Port 1-4 buttons, Emulation (the core),
+Hotkeys, RSP and This game (what Reality worked out at launch, read-only). LB / RB (or
+Page Up / Page Down) change group; left / right change a value; A toggles, picks the next
+choice, or waits for a controller button, trigger or key to bind; numbers and text can be
+typed. Each setting shows its description and whether it applies now (video filters, vsync,
+volume, buttons, deadzone, state slot...) or from the next game. Changes are saved to
+`mupen64plus.cfg`, which Arcadia edits too. **Controllers** opens Settings at the
+controller group.
 
 | Hotkey | Pad | Keyboard |
 |---|---|---|

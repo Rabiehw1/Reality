@@ -8,8 +8,12 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
+
+#include "m64p_config.h"
+#include "m64p_types.h"
 
 namespace Vulkan
 {
@@ -26,6 +30,8 @@ enum class MenuAction
 	Resume,
 	SaveState,
 	LoadState,
+	Settings,
+	Controllers,
 	NextSlot,
 	Screenshot,
 	Restart,
@@ -50,10 +56,35 @@ struct MenuInput
 {
 	bool up = false, down = false, left = false, right = false;
 	bool accept = false; // A / Enter
-	bool cancel = false; // B / Esc: close the menu
+	bool cancel = false; // B / Esc: close the menu, or leave Settings
+	bool page_prev = false, page_next = false; // LB / RB, Page Up / Page Down: settings sections
+	// For settings that take a controller button or a key: the control pressed this frame.
+	std::string pad_control;  // SDL controller name ("a", "lefttrigger"...), empty if none
+	int key = 0;              // SDL keycode, 0 if none
+	// Text typed this frame (UTF-8) and Backspace, for text settings.
+	std::string text;
+	bool backspace = false;
+	float wheel = 0.0f;
 	bool mouse_valid = false;
 	float mouse_x = 0.0f, mouse_y = 0.0f; // in output pixels
 	bool mouse_down = false;
+};
+
+// The emulator's settings registry (Mupen64Plus's configuration API), which the
+// Settings page shows in full.
+struct ConfigApi
+{
+	ptr_ConfigListSections list_sections = nullptr;
+	ptr_ConfigOpenSection open_section = nullptr;
+	ptr_ConfigListParameters list_parameters = nullptr;
+	ptr_ConfigGetParameter get_parameter = nullptr;
+	ptr_ConfigSetParameter set_parameter = nullptr;
+	ptr_ConfigGetParameterHelp get_help = nullptr;
+	ptr_ConfigSaveFile save_file = nullptr;
+	// Name of an SDL keycode, for keyboard hotkeys.
+	std::function<std::string(int)> key_name;
+	// Called after a setting changes, so the emulator can apply it straight away.
+	std::function<void(const std::string &section, const std::string &key)> changed;
 };
 
 class GameMenu
@@ -67,10 +98,16 @@ public:
 	// text_font and icon_font are TrueType files; a missing text font falls back to
 	// ImGui's built-in font, a missing icon font just drops the icons.
 	bool init(Vulkan::Device &device, const std::string &text_font, const std::string &icon_font);
+	void set_config(const ConfigApi &config);
 
 	void open();
 	void close();
 	bool is_open() const;
+	// The Settings page is taking typed text (the plugin then turns on text input).
+	bool wants_text() const;
+	// The Settings page is waiting for a button, key or text, so plain directions and
+	// B / Esc should not be treated as navigation.
+	bool capturing() const;
 
 	// Lays out one frame for an output of width x height pixels and returns the tile
 	// that was chosen this frame, if any.
