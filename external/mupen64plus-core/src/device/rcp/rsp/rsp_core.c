@@ -323,9 +323,40 @@ void write_rsp_regs2(void* opaque, uint32_t address, uint32_t value, uint32_t ma
         masked_write(&sp->regs2[reg], value, mask);
 }
 
+/* Programs that drive the SP directly do not populate an OSTask descriptor. */
+static int is_direct_rsp_program(const struct rsp_core* sp)
+{
+    const uint32_t type = sp->mem[0xfc0 / 4];
+    return type == 0 || type > 7;
+}
+
+static void run_direct_rsp_program(struct rsp_core* sp)
+{
+    rsp.doRspCycles(0xffffffff);
+    sp->rsp_task_locked = !(sp->regs[SP_STATUS_REG] & (SP_STATUS_HALT | SP_STATUS_BROKE));
+    sp->mi->r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_RSP;
+
+    /* An explicit interrupt does not require interrupt-on-break to be enabled. */
+    if (sp->mi->regs[MI_INTR_REG] & MI_INTR_SP)
+        signal_rcp_interrupt(sp->mi, MI_INTR_SP);
+    if (sp->rsp_task_locked)
+    {
+        cp0_update_count(sp->mi->r4300);
+        add_interrupt_event(&sp->mi->r4300->cp0, SP_INT, 128);
+    }
+}
+
 void do_SP_Task(struct rsp_core* sp)
 {
     uint32_t save_pc = sp->regs2[SP_PC_REG] & ~0xfff;
+
+    if (is_direct_rsp_program(sp))
+    {
+        sp->regs2[SP_PC_REG] &= 0xfff;
+        run_direct_rsp_program(sp);
+        sp->regs2[SP_PC_REG] |= save_pc;
+        return;
+    }
 
     uint32_t sp_delay_time;
 
@@ -414,6 +445,12 @@ void rsp_interrupt_event(void* opaque)
     if (sp->rsp_task_locked && !(sp->regs[SP_STATUS_REG] & (SP_STATUS_HALT | SP_STATUS_BROKE)))
     {
         do_SP_Task(sp);
+        return;
+    }
+
+    if (is_direct_rsp_program(sp))
+    {
+        sp->rsp_task_locked = 0;
         return;
     }
 
