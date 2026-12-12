@@ -106,8 +106,8 @@ jobs:
       shell: pwsh
       run: |
         Set-Content -Path not-a-game.z64 -Value ([byte[]]::new(4096)) -AsByteStream
-        & .\package\reality.exe --headless --frames 10 --config-dir cfg not-a-game.z64
-        if ($LASTEXITCODE -eq 0) { throw "a file of zeros was accepted as a game" }
+        $process = Start-Process -FilePath .\package\reality.exe -ArgumentList @('--headless', '--frames', '10', '--config-dir', 'cfg', 'not-a-game.z64') -WindowStyle Hidden -Wait -PassThru
+        if ($process.ExitCode -ne 3) { throw "Expected invalid game exit code 3, got $($process.ExitCode)" }
         Get-Content cfg\reality.log
         if (-not (Select-String -Path cfg\reality.log -Pattern "not an N64 game" -Quiet)) { throw "the core did not start" }
         exit 0
