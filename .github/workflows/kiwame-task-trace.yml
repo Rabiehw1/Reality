@@ -1,0 +1,118 @@
+name: Reality Windows Kiwame task trace
+on:
+  push:
+    branches:
+      - compat/kiwame-gfx-task-trace
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Build Windows x86-64
+    runs-on: windows-2025
+    env:
+      VERSION: 0.1.20-vi-diagnostic
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+
+    - uses: ilammy/setup-nasm@v1
+
+    - name: Restore vcpkg packages
+      id: vcpkg-cache
+      uses: actions/cache@v4
+      with:
+        path: C:\vcpkg\installed
+        key: reality-vcpkg-x64-windows-sdl2-vulkan-zlib-libpng-v2
+
+    - name: Install dependencies (SDL2, zlib, libpng)
+      if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+      run: C:\vcpkg\vcpkg.exe install "sdl2[vulkan]" zlib libpng --triplet x64-windows
+
+    - name: Configure
+      run: >
+        cmake -B build -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+        -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+        -DVCPKG_TARGET_TRIPLET=x64-windows
+        "-DBASH=C:/Program Files/Git/bin/bash.exe"
+        "-DREALITY_VERSION=${{ env.VERSION }}"
+        "-DREALITY_COMMIT=${{ github.sha }}"
+
+    - name: Build
+      run: cmake --build build --parallel
+
+    - name: Check the build answers to its version
+      shell: bash
+      run: |
+        test -f build/bin/reality.exe
+        for f in reality-core reality-video reality-audio reality-input reality-rsp; do test -f build/bin/$f.dll; done
+        grep -a -q -F "${VERSION}" build/bin/reality.exe
+
+    - name: Get gamecontrollerdb.txt
+      uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        repository: mdqinc/SDL_GameControllerDB
+        sparse-checkout: |
+          gamecontrollerdb.txt
+          LICENSE
+        sparse-checkout-cone-mode: false
+        path: gcdb
+
+    - name: Package
+      shell: pwsh
+      run: |
+        $pkg = Join-Path (Get-Location) "package"
+        $licenses = Join-Path $pkg "licenses"
+        New-Item -ItemType Directory -Force -Path $licenses, "$pkg\data" | Out-Null
+        Copy-Item build\bin\*.exe, build\bin\*.dll -Destination $pkg
+        Copy-Item build\bin\data\* -Destination "$pkg\data"
+        Copy-Item C:\vcpkg\installed\x64-windows\bin\*.dll -Destination $pkg
+        Get-ChildItem $pkg -Filter *.dll | ForEach-Object { $_.Name }
+        foreach ($need in "SDL2.dll", "libpng16.dll") {
+          if (-not (Test-Path "$pkg\$need")) { throw "$need missing from the package" }
+        }
+        if (-not (Get-ChildItem $pkg -Filter "*z*.dll")) { throw "zlib DLL missing from the package" }
+        foreach ($port in "sdl2", "zlib", "libpng") {
+          Copy-Item "C:\vcpkg\installed\x64-windows\share\$port\copyright" "$licenses\$port-LICENSE.txt"
+        }
+        Copy-Item external\mupen64plus-core\LICENSES "$licenses\mupen64plus-core-LICENSES.txt"
+        Copy-Item external\parallel-rdp\LICENSE "$licenses\parallel-rdp-LICENSE.txt"
+        Copy-Item external\rsp-cxd4\COPYING "$licenses\rsp-cxd4-COPYING.txt"
+        Copy-Item gcdb\LICENSE "$licenses\SDL_GameControllerDB-LICENSE.txt"
+        Copy-Item gcdb\gamecontrollerdb.txt $pkg
+        Copy-Item LICENSE "$pkg\LICENSE.txt"
+        Copy-Item README.md $pkg
+
+        # The Visual C++ runtime, app-local, so no Redistributable install is needed.
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        $crt = Get-ChildItem -Directory "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" |
+          Where-Object { $_.FullName -notmatch '\\onecore\\' } |
+          Sort-Object FullName | Select-Object -Last 1
+        if (-not $crt) { throw "Visual C++ runtime DLLs not found under $vs" }
+        Copy-Item -Path "$($crt.FullName)\*.dll" -Destination $pkg
+
+        Push-Location $pkg
+        7z a "..\reality-$env:VERSION-windows-x86_64.zip" .
+        Pop-Location
+
+    - name: Start-up test on Windows
+      shell: pwsh
+      run: |
+        Set-Content -Path not-a-game.z64 -Value ([byte[]]::new(4096)) -AsByteStream
+        & .\package\reality.exe --headless --frames 10 --config-dir cfg not-a-game.z64
+        if ($LASTEXITCODE -eq 0) { throw "a file of zeros was accepted as a game" }
+        Get-Content cfg\reality.log
+        if (-not (Select-String -Path cfg\reality.log -Pattern "not an N64 game" -Quiet)) { throw "the core did not start" }
+        exit 0
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: reality-windows-x86_64
+        path: reality-${{ env.VERSION }}-windows-x86_64.zip

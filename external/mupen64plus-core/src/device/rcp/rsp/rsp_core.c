@@ -21,6 +21,7 @@
 
 #include "rsp_core.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "device/memory/memory.h"
@@ -323,6 +324,28 @@ void write_rsp_regs2(void* opaque, uint32_t address, uint32_t value, uint32_t ma
         masked_write(&sp->regs2[reg], value, mask);
 }
 
+
+static void trace_gfx_task(struct rsp_core* sp)
+{
+    static unsigned int sequence;
+    if (getenv("REALITY_TEST_GFX_TASK_TRACE") == NULL || sequence >= 12000)
+        return;
+    const uint32_t addr = sp->mem[0xff0/4] & 0x00ffffff;
+    const uint32_t size = sp->mem[0xff4/4];
+    const uint32_t* ram = sp->ri->rdram->dram;
+    const size_t bytes = sp->ri->rdram->dram_size;
+    DebugMessage(M64MSG_INFO, "GFX task %u pc=%03x cpu=%08x ucode=%08x list=%08x bytes=%u",
+        ++sequence, sp->regs2[SP_PC_REG] & 0xfff, *r4300_pc(sp->mi->r4300), sp->mem[0xfd0/4], addr, size);
+    if (addr <= bytes && bytes - addr >= 16 && (addr & 3) == 0) {
+        const uint32_t* dl = ram + addr / 4;
+        DebugMessage(M64MSG_INFO, "GFX task first words %08x %08x %08x %08x",
+            dl[0], dl[1], dl[2], dl[3]);
+        if (size >= 8 && size <= bytes - addr && (size & 7) == 0)
+            DebugMessage(M64MSG_INFO, "GFX task last command %08x %08x",
+                dl[size / 4 - 2], dl[size / 4 - 1]);
+    }
+}
+
 void do_SP_Task(struct rsp_core* sp)
 {
     uint32_t save_pc = sp->regs2[SP_PC_REG] & ~0xfff;
@@ -331,6 +354,7 @@ void do_SP_Task(struct rsp_core* sp)
 
     if (sp->mem[0xfc0/4] == 1)
     {
+        trace_gfx_task(sp);
         unprotect_framebuffers(&sp->dp->fb);
 
         //gfx.processDList();
