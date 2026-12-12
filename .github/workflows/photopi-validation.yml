@@ -54,6 +54,15 @@ jobs:
         for f in reality-core reality-video reality-audio reality-input reality-rsp; do test -f build/bin/$f.dll; done
         grep -a -q -F "${VERSION}" build/bin/reality.exe
 
+    - name: Verify SmartMedia NAND persistence
+      shell: pwsh
+      run: |
+        cl /nologo /TC /std:c11 /I external/mupen64plus-core/src /I external/mupen64plus-core/src/api /I C:/vcpkg/installed/x64-windows/include .github/photopi-card-test.c external/mupen64plus-core/src/device/cart/smartmedia.c /Fe:card-test.exe
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $image = Join-Path $env:RUNNER_TEMP "photopi-$env:GITHUB_RUN_ID.sm"
+        & ./card-test.exe $image
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
     - name: Get gamecontrollerdb.txt
       uses: actions/checkout@v4
       with:
