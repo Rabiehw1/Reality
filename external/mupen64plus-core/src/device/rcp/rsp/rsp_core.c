@@ -363,6 +363,16 @@ static void trace_gfx_task(struct rsp_core* sp)
                             mem_written, sp_written);
                     }
                 }
+                if (getenv("REALITY_TEST_KIWAME_ENDDL") != NULL &&
+                    bytes >= 0x167a80 && addr == 0xc8740 &&
+                    ram[0x1621a4 / 4] == 0x80167a78 &&
+                    ram[0x162230 / 4] == 0x80167a78 &&
+                    ram[0x1622dc / 4] == 0x80167a78 &&
+                    ram[0x167a70 / 4] == 0xba000e02 &&
+                    ram[0x167a78 / 4] == 0 && ram[0x167a7c / 4] == 0) {
+                    sp->ri->rdram->dram[0x167a78 / 4] = 0xb8000000;
+                    DebugMessage(M64MSG_INFO, "Kiwame diagnostic appended ENDDL");
+                }
                 trace_gfx_range(ram, bytes, 0x00168000, 0x8000);
                 trace_gfx_range(ram, bytes, 0x00227d00, 0x80);
             }
