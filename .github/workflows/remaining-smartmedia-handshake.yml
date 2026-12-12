@@ -1,8 +1,8 @@
-name: Reality Windows SmartMedia callsites
+name: Reality Windows SmartMedia write test
 on:
   push:
     branches:
-      - compat/remaining-smartmedia-callsite
+      - compat/remaining-smartmedia-writetest
 permissions:
   contents: read
 jobs:

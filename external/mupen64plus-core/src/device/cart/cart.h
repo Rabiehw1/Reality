@@ -49,6 +49,9 @@ struct smartmedia_slot
     uint16_t page;
     uint32_t offset;
     uint32_t image_size;
+    uint8_t failed;
+    uint16_t program_count;
+    uint8_t program_data[528];
 };
 
 struct cart

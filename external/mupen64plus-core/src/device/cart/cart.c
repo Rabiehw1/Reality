@@ -172,22 +172,60 @@ static void smartmedia_mount_test_card(struct smartmedia_slot* slot)
     }
     slot->image_size = (uint32_t)size;
     slot->device_id = size == 0x108000 * 4 ? 0xe3 : 0xed;
-    DebugMessage(M64MSG_INFO, "SmartMedia raw read-only image mounted (%u bytes)",
+    DebugMessage(M64MSG_INFO, "SmartMedia raw image mounted with in-memory writes (%u bytes)",
         slot->image_size);
 }
 
 enum {
     SMARTMEDIA_READ_PAGE = 0x00,
     SMARTMEDIA_READ_SECOND_HALF = 0x01,
+    SMARTMEDIA_PROGRAM_CONFIRM = 0x10,
     SMARTMEDIA_READ_SPARE = 0x50,
+    SMARTMEDIA_ERASE = 0x60,
+    SMARTMEDIA_PROGRAM = 0x80,
+    SMARTMEDIA_ERASE_CONFIRM = 0xd0,
     SMARTMEDIA_READ_STATUS = 0x70,
     SMARTMEDIA_READ_ID = 0x90,
     SMARTMEDIA_RESET = 0xff,
     SMARTMEDIA_PHYSICAL_PAGE = 528
 };
 
+
+static void smartmedia_program(struct smartmedia_slot* slot)
+{
+    if (slot->command != SMARTMEDIA_PROGRAM || slot->address_cycles != 3
+        || slot->offset >= slot->image_size
+        || slot->program_count > slot->image_size - slot->offset
+        || slot->program_count > SMARTMEDIA_PHYSICAL_PAGE - slot->offset % SMARTMEDIA_PHYSICAL_PAGE) {
+        slot->failed = 1;
+        return;
+    }
+    for (uint32_t i = 0; i < slot->program_count; ++i)
+        smartmedia_image[slot->offset + i] &= slot->program_data[i];
+    slot->failed = 0;
+}
+
+static void smartmedia_erase(struct smartmedia_slot* slot)
+{
+    const uint32_t block_size = SMARTMEDIA_PHYSICAL_PAGE * 16;
+    const uint32_t address = (slot->page / 16) * block_size;
+    if (slot->command != SMARTMEDIA_ERASE || slot->address_cycles != 2
+        || address >= slot->image_size || block_size > slot->image_size - address) {
+        slot->failed = 1;
+        return;
+    }
+    memset(&smartmedia_image[address], 0xff, block_size);
+    slot->failed = 0;
+}
 static void smartmedia_command(struct smartmedia_slot* slot, uint8_t command)
 {
+    if (command == SMARTMEDIA_PROGRAM_CONFIRM)
+        smartmedia_program(slot);
+    else if (command == SMARTMEDIA_ERASE_CONFIRM)
+        smartmedia_erase(slot);
+    else if (command == SMARTMEDIA_RESET)
+        slot->failed = 0;
+    slot->program_count = 0;
     slot->command = command;
     slot->address_cycles = 0;
     slot->page = 0;
@@ -209,6 +247,13 @@ static void smartmedia_address(struct smartmedia_slot* slot, uint8_t data)
     if (slot->command == SMARTMEDIA_READ_ID) {
         slot->address_cycles = 1;
         slot->offset = data;
+        return;
+    }
+    if (slot->command == SMARTMEDIA_ERASE) {
+        if (slot->address_cycles < 2) {
+            slot->page |= (uint16_t)data << (slot->address_cycles * 8);
+            ++slot->address_cycles;
+        }
         return;
     }
     switch (slot->address_cycles) {
@@ -250,7 +295,7 @@ static uint8_t smartmedia_data(struct smartmedia_slot* slot)
         }
         break;
     case SMARTMEDIA_READ_STATUS:
-        return 0xc0; /* NAND ready; the cartridge reports write protection separately. */
+        return 0xc0 | slot->failed;
     case SMARTMEDIA_READ_PAGE:
     case SMARTMEDIA_READ_SECOND_HALF:
     case SMARTMEDIA_READ_SPARE:
@@ -333,7 +378,7 @@ void read_cart_smartmedia(void* opaque, uint32_t address, uint32_t* value)
         *value = (slot->seed >> ((reg - 8) * 8)) & 0xff;
     else if (slot->unlocked == 3) {
         if (reg == 0)
-            *value = slot->image_size ? 0x4b : 0x47; /* Ready; card present is active low. */
+            *value = slot->image_size ? 0x43 : 0x47; /* Ready; card present is active low. */
         else if (reg == 1)
             *value = slot->image_size ? 4 : 0;
         else if (reg == 3 && slot->image_size)
@@ -366,6 +411,11 @@ void write_cart_smartmedia(void* opaque, uint32_t address, uint32_t value, uint3
         smartmedia_command(slot, data);
     else if (slot->unlocked == 3 && slot->image_size && reg == 2)
         smartmedia_address(slot, data);
+    else if (slot->unlocked == 3 && slot->image_size && reg == 3) {
+        if (slot->command == SMARTMEDIA_PROGRAM && slot->address_cycles == 3
+            && slot->program_count < SMARTMEDIA_PHYSICAL_PAGE)
+            slot->program_data[slot->program_count++] = data;
+    }
     else if (reg == 15) {
         if (data == 1 && slot->challenge_phase == 0)
             slot->challenge_phase = 1;
