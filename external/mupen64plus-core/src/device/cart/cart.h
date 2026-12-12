@@ -43,6 +43,12 @@ struct smartmedia_slot
     uint16_t seed;
     uint8_t challenge_phase;
     uint8_t unlocked;
+    uint8_t command;
+    uint8_t address_cycles;
+    uint8_t device_id;
+    uint16_t page;
+    uint32_t offset;
+    uint32_t image_size;
 };
 
 struct cart

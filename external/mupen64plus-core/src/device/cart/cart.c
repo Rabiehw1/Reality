@@ -29,6 +29,8 @@
 #include "device/r4300/r4300_core.h"
 
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void process_cart_command(void* jbd,
@@ -144,6 +146,119 @@ void init_cart(struct cart* cart,
         cart->use_flashram = 0;
 }
 
+
+/* The validation build mounts a raw card image on slot one. */
+static uint8_t smartmedia_image[0x108000 * 8];
+
+static void smartmedia_mount_test_card(struct smartmedia_slot* slot)
+{
+    const char* path = getenv("REALITY_SMARTMEDIA_TEST_IMAGE");
+    if (path == NULL || *path == 0)
+        return;
+
+    FILE* file = fopen(path, "rb");
+    if (file == NULL) {
+        DebugMessage(M64MSG_ERROR, "Could not open SmartMedia test image");
+        return;
+    }
+    size_t size = fread(smartmedia_image, 1, sizeof(smartmedia_image), file);
+    const int extra = fgetc(file);
+    const int valid = !ferror(file) && extra == EOF
+        && (size == 0x108000 * 4 || size == 0x108000 * 8);
+    fclose(file);
+    if (!valid) {
+        DebugMessage(M64MSG_ERROR, "SmartMedia test image must have 4 or 8 MiB plus spare data");
+        return;
+    }
+    slot->image_size = (uint32_t)size;
+    slot->device_id = size == 0x108000 * 4 ? 0xe3 : 0xe6;
+    DebugMessage(M64MSG_INFO, "SmartMedia raw read-only image mounted (%u bytes)",
+        slot->image_size);
+}
+
+enum {
+    SMARTMEDIA_READ_PAGE = 0x00,
+    SMARTMEDIA_READ_SECOND_HALF = 0x01,
+    SMARTMEDIA_READ_SPARE = 0x50,
+    SMARTMEDIA_READ_STATUS = 0x70,
+    SMARTMEDIA_READ_ID = 0x90,
+    SMARTMEDIA_RESET = 0xff,
+    SMARTMEDIA_PHYSICAL_PAGE = 528
+};
+
+static void smartmedia_command(struct smartmedia_slot* slot, uint8_t command)
+{
+    slot->command = command;
+    slot->address_cycles = 0;
+    slot->page = 0;
+    slot->offset = 0;
+    if (command == SMARTMEDIA_READ_SECOND_HALF)
+        slot->offset = 256;
+    else if (command == SMARTMEDIA_READ_SPARE)
+        slot->offset = 512;
+
+    static unsigned int logged = 40;
+    if (logged != 0) {
+        --logged;
+        DebugMessage(M64MSG_INFO, "SmartMedia NAND command %02x", command);
+    }
+}
+
+static void smartmedia_address(struct smartmedia_slot* slot, uint8_t data)
+{
+    if (slot->command == SMARTMEDIA_READ_ID) {
+        slot->address_cycles = 1;
+        slot->offset = data;
+        return;
+    }
+    switch (slot->address_cycles) {
+    case 0:
+        slot->offset += data;
+        break;
+    case 1:
+        slot->page = data;
+        break;
+    case 2:
+        slot->page |= (uint16_t)data << 8;
+        slot->offset += (uint32_t)slot->page * SMARTMEDIA_PHYSICAL_PAGE;
+        break;
+    default:
+        return;
+    }
+    ++slot->address_cycles;
+}
+
+static uint8_t smartmedia_data(struct smartmedia_slot* slot)
+{
+    switch (slot->command) {
+    case SMARTMEDIA_READ_ID:
+        if (slot->address_cycles != 1)
+            return 0xff;
+        if (slot->offset == 0) {
+            ++slot->offset;
+            return 0x98; /* Toshiba. */
+        }
+        if (slot->offset == 1) {
+            ++slot->offset;
+            return slot->device_id;
+        }
+        break;
+    case SMARTMEDIA_READ_STATUS:
+        return 0x40; /* Ready and write protected. */
+    case SMARTMEDIA_READ_PAGE:
+    case SMARTMEDIA_READ_SECOND_HALF:
+    case SMARTMEDIA_READ_SPARE:
+        if (slot->address_cycles == 3 && slot->offset < slot->image_size) {
+            const uint8_t result = smartmedia_image[slot->offset++];
+            if (slot->command == SMARTMEDIA_READ_SPARE
+                && slot->offset % SMARTMEDIA_PHYSICAL_PAGE == 0)
+                slot->offset += 512;
+            return result;
+        }
+        break;
+    }
+    return 0xff;
+}
 void poweron_cart(struct cart* cart)
 {
     poweron_af_rtc(&cart->af_rtc);
@@ -151,6 +266,10 @@ void poweron_cart(struct cart* cart)
     poweron_flashram(&cart->flashram);
     cart->smartmedia[0] = (struct smartmedia_slot){ 0xfff0, 0, 0 };
     cart->smartmedia[1] = (struct smartmedia_slot){ 0xc000, 0, 0 };
+    const uint8_t* header = (const uint8_t*)&ROM_HEADER;
+    if (header[0x3b] == 'N' && header[0x3c] == 'M'
+        && header[0x3d] == 'P' && header[0x3e] == 'J')
+        smartmedia_mount_test_card(&cart->smartmedia[0]);
 }
 
 
@@ -200,8 +319,8 @@ void read_cart_smartmedia(void* opaque, uint32_t address, uint32_t* value)
         *value = (slot->seed >> ((reg - 8) * 8)) & 0xff;
     else if (slot->unlocked == 3) {
         if (reg == 0)
-            *value = 0x47; /* Ready, card absent. */
-        else if (reg == 2 || reg == 3)
+            *value = slot->image_size ? 0x4b : 0x47; /* Ready; card present is active low. */
+        else if (reg == 1) *value = slot->image_size ? 4 : 0; else if (reg == 3 && slot->image_size) *value = smartmedia_data(slot); else if (reg == 2 || reg == 3)
             *value = 0xff;
     }
     DebugMessage(M64MSG_VERBOSE, "SmartMedia slot %u register %u read %02x",
@@ -217,7 +336,11 @@ void write_cart_smartmedia(void* opaque, uint32_t address, uint32_t value, uint3
         return;
 
     const uint8_t data = (uint8_t)value;
-    if (reg == 15) {
+    if (slot->unlocked == 3 && slot->image_size && reg == 1)
+        smartmedia_command(slot, data);
+    else if (slot->unlocked == 3 && slot->image_size && reg == 2)
+        smartmedia_address(slot, data);
+    else if (reg == 15) {
         if (data == 1 && slot->challenge_phase == 0)
             slot->challenge_phase = 1;
         else if (data == 0 && slot->challenge_phase == 1)

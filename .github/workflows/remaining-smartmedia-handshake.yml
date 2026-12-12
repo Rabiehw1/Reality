@@ -1,8 +1,8 @@
-name: Reality Windows SmartMedia handshake
+name: Reality Windows SmartMedia read test
 on:
   push:
     branches:
-      - compat/remaining-smartmedia-handshake
+      - compat/remaining-smartmedia-read
 permissions:
   contents: read
 jobs:
@@ -116,4 +116,3 @@ jobs:
       with:
         name: reality-windows-x86_64
         path: reality-${{ env.VERSION }}-windows-x86_64.zip
-
