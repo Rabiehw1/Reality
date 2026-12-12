@@ -227,7 +227,7 @@ static void smartmedia_address(struct smartmedia_slot* slot, uint8_t data)
     }
     ++slot->address_cycles;
     static unsigned int logged_addresses = 48;
-    if (slot->address_cycles == 3 && logged_addresses != 0) {
+    if (slot->address_cycles == 3 && slot->command != SMARTMEDIA_READ_SPARE && logged_addresses != 0) {
         --logged_addresses;
         DebugMessage(M64MSG_INFO, "SmartMedia page=%u column=%u command=%02x",
             slot->page, slot->offset % SMARTMEDIA_PHYSICAL_PAGE, slot->command);
