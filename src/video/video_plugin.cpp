@@ -30,6 +30,7 @@
 
 #include "context.hpp"
 #include "device.hpp"
+#include "logging.hpp"
 #include "rdp_device.hpp"
 #include "wsi.hpp"
 
@@ -73,6 +74,24 @@ void log_message(int level, const char *fmt, ...)
 	if (g_debug_callback)
 		g_debug_callback(g_debug_context, level, buffer);
 }
+
+class VulkanStartupLog final : public Util::LoggingInterface
+{
+public:
+	VulkanStartupLog() { Util::set_thread_logging_interface(this); }
+	~VulkanStartupLog() override { Util::set_thread_logging_interface(nullptr); }
+
+	bool log(const char *tag, const char *fmt, va_list args) override
+	{
+		char message[2048];
+		std::vsnprintf(message, sizeof(message), fmt, args);
+		message[std::strcspn(message, "\r\n")] = '\0';
+		const int level = std::strcmp(tag, "[ERROR]: ") == 0 ? M64MSG_ERROR :
+		                  std::strcmp(tag, "[WARN]: ") == 0 ? M64MSG_WARNING : M64MSG_INFO;
+		log_message(level, "%s", message);
+		return true;
+	}
+};
 
 // Settings (section "Video-Reality").
 struct Settings
@@ -427,6 +446,7 @@ EXPORT int CALL InitiateGFX(GFX_INFO info)
 
 EXPORT int CALL RomOpen(void)
 {
+	VulkanStartupLog startup_log;
 	load_settings();
 	g_renderer = std::make_unique<Renderer>();
 	auto &r = *g_renderer;

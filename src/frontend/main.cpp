@@ -36,6 +36,7 @@
 #include <exception>
 #include <mutex>
 #include <process.h>
+#include <io.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -437,6 +438,12 @@ void usage()
 
 int main(int argc, char **argv)
 {
+	// Reuse a terminal that launched Reality, if present. Desktop launches use the session log.
+	if (_fileno(stderr) < 0 && AttachConsole(ATTACH_PARENT_PROCESS))
+	{
+		FILE *console = nullptr;
+		freopen_s(&console, "CONOUT$", "w", stderr);
+	}
 	fs::path rom_path, config_dir = default_config_dir(), log_path, logs_dir;
 	int fullscreen = -1, upscale = 0;   // from the command line; otherwise the saved settings
 	for (int i = 1; i < argc; i++)

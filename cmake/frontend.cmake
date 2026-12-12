@@ -1,7 +1,7 @@
 # Reality front end: loads the core and plugins, runs a game, writes logs.
-add_executable(reality
-    /src/frontend/main.cpp
-    /src/frontend/game_menu.cpp)
+add_executable(reality WIN32
+    ${CMAKE_SOURCE_DIR}/src/frontend/main.cpp
+    ${CMAKE_SOURCE_DIR}/src/frontend/game_menu.cpp)
 target_include_directories(reality PRIVATE ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src/api)
 target_compile_definitions(reality PRIVATE REALITY_VERSION="${REALITY_VERSION}" REALITY_COMMIT="${REALITY_COMMIT}")
 target_compile_definitions(reality PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
