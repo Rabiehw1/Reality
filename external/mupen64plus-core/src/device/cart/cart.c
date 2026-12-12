@@ -149,8 +149,92 @@ void poweron_cart(struct cart* cart)
     poweron_af_rtc(&cart->af_rtc);
     poweron_cart_rom(&cart->cart_rom);
     poweron_flashram(&cart->flashram);
+    cart->smartmedia[0] = (struct smartmedia_slot){ 0xfff0, 0, 0 };
+    cart->smartmedia[1] = (struct smartmedia_slot){ 0xc000, 0, 0 };
 }
 
+
+/* Register layout and unlock protocol from LuigiBlood's ares SmartMedia
+ * prototype (38781e7), based on hardware research with Zoinkity. */
+static uint16_t smartmedia_response(uint16_t seed)
+{
+    uint32_t remainder = (uint32_t)seed << 15;
+    uint32_t polynomial = 0x47d78000;
+    for (uint32_t bit = 0x40000000; bit > 0x4001; bit >>= 1, polynomial >>= 1) {
+        if (remainder & bit)
+            remainder ^= polynomial;
+    }
+    uint16_t response = (uint16_t)(remainder << 1);
+    uint16_t parity = 1;
+    for (uint32_t bit = 0x8000; bit >= 2; bit >>= 1) {
+        if (response & bit)
+            parity ^= 1;
+    }
+    return response | parity;
+}
+
+static struct smartmedia_slot* smartmedia_slot_at(struct cart* cart,
+                                                  uint32_t address,
+                                                  uint32_t* reg)
+{
+    const uint32_t offset = address - 0x0fe70100;
+    if (offset >= 0x80)
+        return NULL;
+    *reg = (offset & 0x3f) >> 2;
+    return &cart->smartmedia[offset >> 6];
+}
+
+void read_cart_smartmedia(void* opaque, uint32_t address, uint32_t* value)
+{
+    struct cart* cart = (struct cart*)opaque;
+    uint32_t reg = 0;
+    struct smartmedia_slot* slot = smartmedia_slot_at(cart, address, &reg);
+
+    *value = address & 0xffff;
+    *value |= *value << 16;
+    if (slot == NULL)
+        return;
+
+    *value = 0;
+    if (slot->challenge_phase == 2 && (reg == 8 || reg == 9))
+        *value = (slot->seed >> ((reg - 8) * 8)) & 0xff;
+    else if (slot->unlocked == 3) {
+        if (reg == 0)
+            *value = 0x47; /* Ready, card absent. */
+        else if (reg == 2 || reg == 3)
+            *value = 0xff;
+    }
+    DebugMessage(M64MSG_VERBOSE, "SmartMedia slot %u register %u read %02x",
+        (unsigned)(slot - cart->smartmedia) + 1, reg, *value);
+}
+
+void write_cart_smartmedia(void* opaque, uint32_t address, uint32_t value, uint32_t mask)
+{
+    struct cart* cart = (struct cart*)opaque;
+    uint32_t reg = 0;
+    struct smartmedia_slot* slot = smartmedia_slot_at(cart, address, &reg);
+    if (slot == NULL || !(mask & 0xff))
+        return;
+
+    const uint8_t data = (uint8_t)value;
+    if (reg == 15) {
+        if (data == 1 && slot->challenge_phase == 0)
+            slot->challenge_phase = 1;
+        else if (data == 0 && slot->challenge_phase == 1)
+            slot->challenge_phase = 2;
+        else
+            slot->challenge_phase = 0;
+    }
+    else if ((reg == 8 || reg == 9) && slot->challenge_phase == 2) {
+        const uint16_t response = smartmedia_response(slot->seed);
+        if (data == ((response >> ((reg - 8) * 8)) & 0xff)) {
+            slot->unlocked |= (uint8_t)(1u << (reg - 8));
+            if (slot->unlocked == 3)
+                DebugMessage(M64MSG_INFO, "SmartMedia slot %u unlocked (empty)",
+                    (unsigned)(slot - cart->smartmedia) + 1);
+        }
+    }
+}
 void read_cart_dom2(void* opaque, uint32_t address, uint32_t* value)
 {
     struct cart* cart = (struct cart*)opaque;
