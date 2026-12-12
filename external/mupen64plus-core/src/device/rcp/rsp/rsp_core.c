@@ -325,6 +325,16 @@ void write_rsp_regs2(void* opaque, uint32_t address, uint32_t value, uint32_t ma
 }
 
 
+
+static void trace_gfx_range(const uint32_t* ram, size_t bytes, uint32_t addr, uint32_t length)
+{
+    if ((addr & 7) != 0 || addr > bytes || length > bytes - addr || (length & 7) != 0)
+        return;
+    for (uint32_t off = 0; off < length; off += 8)
+        DebugMessage(M64MSG_INFO, "GFX words %08x %08x %08x",
+            addr + off, ram[(addr+off)/4], ram[(addr+off)/4+1]);
+}
+
 static void trace_gfx_task(struct rsp_core* sp)
 {
     static unsigned int sequence;
@@ -338,6 +348,13 @@ static void trace_gfx_task(struct rsp_core* sp)
         ++sequence, sp->regs2[SP_PC_REG] & 0xfff, *r4300_pc(sp->mi->r4300), sp->mem[0xfd0/4], addr, size);
     if (addr <= bytes && bytes - addr >= 16 && (addr & 3) == 0) {
         const uint32_t* dl = ram + addr / 4;
+        if (sequence >= 370 && sequence <= 374) {
+            trace_gfx_range(ram, bytes, addr, size < 512 ? size : 512);
+            if (sequence == 373) {
+                trace_gfx_range(ram, bytes, 0x00168000, 0x8000);
+                trace_gfx_range(ram, bytes, 0x00227d00, 0x80);
+            }
+        }
         DebugMessage(M64MSG_INFO, "GFX task first words %08x %08x %08x %08x",
             dl[0], dl[1], dl[2], dl[3]);
         if (size >= 8 && size <= bytes - addr && (size & 7) == 0)
