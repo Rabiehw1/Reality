@@ -42,6 +42,7 @@
 #include <string_view>
 #include <vector>
 
+#include "game_menu.h"
 #include "m64p_common.h"
 #include "m64p_config.h"
 #include "m64p_frontend.h"
@@ -374,6 +375,8 @@ int g_pending_dump = -1;
 int vi_hook(unsigned vi)
 {
 	g_frame = vi + 1;
+	if (!g_test.headless)
+		game_menu::poll(CoreDoCommand);
 	// The picture asked for at the previous VI has been read back by now.
 	if (g_pending_dump >= 0)
 	{
@@ -514,6 +517,8 @@ int main(int argc, char **argv)
 	session::set_game(rom_path);
 	logf("game: %s", rom_path.string().c_str());
 
+	// The Windows-owned game menu can hold focus while the SDL game window is paused.
+	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 	if (!g_test.headless && SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0)
 		logf("error: SDL: %s", SDL_GetError());
 	if (g_test.headless)

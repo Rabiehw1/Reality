@@ -65,6 +65,7 @@ lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 
 | Hotkey | Pad | Keyboard |
 |---|---|---|
+| Game menu (pauses gameplay) | Xbox Guide | F2 |
 | Quit to Arcadia | Back + Start | Esc |
 | Save / load state | Back + LB / Back + RB | F5 / F7 |
 | State slot | | 0-9 |
