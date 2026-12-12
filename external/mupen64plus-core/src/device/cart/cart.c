@@ -226,6 +226,12 @@ static void smartmedia_address(struct smartmedia_slot* slot, uint8_t data)
         return;
     }
     ++slot->address_cycles;
+    static unsigned int logged_addresses = 48;
+    if (slot->address_cycles == 3 && logged_addresses != 0) {
+        --logged_addresses;
+        DebugMessage(M64MSG_INFO, "SmartMedia page=%u column=%u command=%02x",
+            slot->page, slot->offset % SMARTMEDIA_PHYSICAL_PAGE, slot->command);
+    }
 }
 
 static uint8_t smartmedia_data(struct smartmedia_slot* slot)
@@ -249,7 +255,15 @@ static uint8_t smartmedia_data(struct smartmedia_slot* slot)
     case SMARTMEDIA_READ_SECOND_HALF:
     case SMARTMEDIA_READ_SPARE:
         if (slot->address_cycles == 3 && slot->offset < slot->image_size) {
+            static unsigned int logged_reads = 100;
+            const uint32_t address = slot->offset;
+            const uint32_t column = address % SMARTMEDIA_PHYSICAL_PAGE;
             const uint8_t result = smartmedia_image[slot->offset++];
+            if ((column < 16 || column >= 512) && logged_reads != 0) {
+                --logged_reads;
+                DebugMessage(M64MSG_INFO, "SmartMedia data page=%u column=%u value=%02x",
+                    address / SMARTMEDIA_PHYSICAL_PAGE, column, result);
+            }
             if (slot->command == SMARTMEDIA_READ_SPARE
                 && slot->offset % SMARTMEDIA_PHYSICAL_PAGE == 0)
                 slot->offset += 512;
