@@ -9,6 +9,9 @@
 // can look at it. That costs some speed and buys correctness for the many games
 // that read or modify rendered images.
 //
+// In a window, the controller's Guide button, Back + Start, or F2 opens the Arcadia game
+// menu (game_menu.cpp) over the paused game.
+//
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
 
 #include <algorithm>
@@ -24,6 +27,7 @@
 #define M64P_PLUGIN_PROTOTYPES 1
 #include "m64p_common.h"
 #include "m64p_config.h"
+#include "m64p_frontend.h"
 #include "m64p_plugin.h"
 #include "m64p_types.h"
 #include "m64p_vidext.h"
@@ -33,6 +37,11 @@
 #include "logging.hpp"
 #include "rdp_device.hpp"
 #include "wsi.hpp"
+
+#include "game_menu.h"
+
+#include <SDL.h>
+#include <SDL_vulkan.h>
 
 #include <windows.h>
 #define GET_PROC(h, n) reinterpret_cast<void *>(GetProcAddress(static_cast<HMODULE>(h), n))
@@ -48,6 +57,7 @@ void (*g_debug_callback)(void *, int, const char *) = nullptr;
 void *g_debug_context = nullptr;
 GFX_INFO g_gfx = {};
 
+ptr_CoreDoCommand CoreDoCommand;
 ptr_ConfigOpenSection ConfigOpenSection;
 ptr_ConfigSetDefaultInt ConfigSetDefaultInt;
 ptr_ConfigSetDefaultBool ConfigSetDefaultBool;
@@ -189,6 +199,14 @@ struct Renderer
 	std::unique_ptr<RDP::CommandProcessor> processor;
 	Vulkan::Device *active_device = nullptr;
 	bool windowed = false;
+
+	// The in-game menu and the picture it is drawn over.
+	std::unique_ptr<Reality::GameMenu> menu;
+	bool menu_ready = false;
+	bool menu_failed = false;
+	Vulkan::ImageHandle shown;
+	bool fast_forward = false;
+	unsigned skipped = 0;
 
 	// Last scanned-out frame, for screenshots and test dumps (RGBA8).
 	std::vector<RDP::RGBA> last_frame;
@@ -380,6 +398,314 @@ void present(Renderer &r, const Vulkan::ImageHandle &image)
 	wsi.end_frame();
 }
 
+// Draw the scanned-out image with the game menu over it.
+void present_menu(Renderer &r)
+{
+	auto &wsi = *r.wsi;
+	if (!wsi.begin_frame())
+		return;
+	auto &device = wsi.get_device();
+	auto cmd = device.request_command_buffer();
+	auto rp = device.get_swapchain_render_pass(Vulkan::SwapchainRenderPass::ColorOnly);
+	rp.clear_attachments = 1;
+	rp.store_attachments = 1;
+	rp.clear_color[0] = {};
+	rp.clear_color[0].float32[3] = 1.0f;
+	const auto &backbuffer = device.get_swapchain_view().get_image();
+	if (r.shown)
+		cmd->image_barrier(*r.shown, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+		                   VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+	cmd->begin_render_pass(rp);
+	r.menu->draw(*cmd, r.shown ? &r.shown->get_view() : nullptr, backbuffer.get_width(), backbuffer.get_height());
+	cmd->end_render_pass();
+	device.submit(cmd);
+	wsi.end_frame();
+}
+
+SDL_Window *game_window()
+{
+	if (SDL_Window *w = SDL_GetKeyboardFocus())
+		return w;
+	if (SDL_Window *w = SDL_GetMouseFocus())
+		return w;
+	return SDL_GetWindowFromID(1);
+}
+
+// The window's size in pixels, which the swapchain follows.
+void follow_window_size(Renderer &r)
+{
+	if (SDL_Window *w = game_window())
+	{
+		int pw = 0, ph = 0;
+		SDL_Vulkan_GetDrawableSize(w, &pw, &ph);
+		if (pw > 0 && ph > 0)
+			r.platform->set_size(unsigned(pw), unsigned(ph));
+	}
+}
+
+std::string utf8_path(const std::wstring &w)
+{
+	if (w.empty())
+		return {};
+	const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), nullptr, 0, nullptr, nullptr);
+	std::string out(size_t(n), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), out.data(), n, nullptr, nullptr);
+	return out;
+}
+
+bool init_menu(Renderer &r)
+{
+	if (r.menu_ready || r.menu_failed)
+		return r.menu_ready;
+	// Text: Segoe UI Semibold, as Arcadia uses Segoe UI. Icons: Material Symbols,
+	// shipped in data\fonts beside reality.exe.
+	std::wstring fonts;
+	if (const wchar_t *windir = _wgetenv(L"WINDIR"))
+		fonts = std::wstring(windir) + L"\\Fonts\\";
+	std::string text = utf8_path(fonts + L"seguisb.ttf");
+	if (GetFileAttributesW((fonts + L"seguisb.ttf").c_str()) == INVALID_FILE_ATTRIBUTES)
+		text = utf8_path(fonts + L"segoeui.ttf");
+	wchar_t exe[MAX_PATH] = {};
+	GetModuleFileNameW(nullptr, exe, MAX_PATH);
+	std::wstring dir(exe);
+	dir = dir.substr(0, dir.find_last_of(L"\\/") + 1);
+	const std::string icons = utf8_path(dir + L"data\\fonts\\MaterialSymbolsOutlined_Filled-Regular.ttf");
+	r.menu = std::make_unique<Reality::GameMenu>();
+	r.menu_ready = r.menu->init(*r.active_device, text, icons);
+	if (!r.menu_ready)
+		r.menu.reset();
+	r.menu_failed = !r.menu_ready;
+	if (!r.menu_ready)
+		log_message(M64MSG_WARNING, "the game menu could not start");
+	return r.menu_ready;
+}
+
+int core_state(m64p_core_param param)
+{
+	int value = 0;
+	if (CoreDoCommand)
+		CoreDoCommand(M64CMD_CORE_STATE_QUERY, param, &value);
+	return value;
+}
+
+void set_core_state(m64p_core_param param, int value)
+{
+	if (CoreDoCommand)
+		CoreDoCommand(M64CMD_CORE_STATE_SET, param, &value);
+}
+
+bool launched_by_arcadia()
+{
+	m64p_handle section = nullptr;
+	return ConfigOpenSection && ConfigOpenSection("Reality-Session", &section) == M64ERR_SUCCESS &&
+	       ConfigGetParamBool(section, "LaunchedByArcadia");
+}
+
+// Guide, Back + Start, or F2, as a press (not held).
+bool menu_requested()
+{
+	static bool was_down = true; // ignore a press held from before the game started
+	bool down = false;
+	for (int i = 0; i < SDL_NumJoysticks(); i++)
+	{
+		SDL_GameController *pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
+		if (!pad)
+			continue;
+		down |= SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_GUIDE) != 0;
+		down |= SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK) &&
+		        SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
+	}
+	const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+	down |= keys && keys[SDL_SCANCODE_F2];
+	const bool pressed = down && !was_down;
+	was_down = down;
+	return pressed;
+}
+
+bool any_pad_button_down()
+{
+	for (int i = 0; i < SDL_NumJoysticks(); i++)
+	{
+		SDL_GameController *pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
+		if (!pad)
+			continue;
+		for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++)
+			if (SDL_GameControllerGetButton(pad, SDL_GameControllerButton(b)))
+				return true;
+		for (int a = SDL_CONTROLLER_AXIS_TRIGGERLEFT; a <= SDL_CONTROLLER_AXIS_TRIGGERRIGHT; a++)
+			if (SDL_GameControllerGetAxis(pad, SDL_GameControllerAxis(a)) > 8000)
+				return true;
+	}
+	const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+	return keys && (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_ESCAPE] || keys[SDL_SCANCODE_F2] ||
+	                keys[SDL_SCANCODE_SPACE]);
+}
+
+// Runs the game menu until it closes. The emulator waits here: this is called from
+// the core's VI callback on the emulation thread, which is also the window's thread.
+void run_menu(Renderer &r)
+{
+	if (!init_menu(r))
+		return;
+	log_message(M64MSG_INFO, "game menu opened");
+
+	// The core's own key handling (Esc quits, F5 saves...) is switched off while the
+	// menu is up, so Esc can close the menu.
+	SDL_EventFilter core_filter = nullptr;
+	void *core_filter_data = nullptr;
+	SDL_GetEventFilter(&core_filter, &core_filter_data);
+	SDL_SetEventFilter(nullptr, nullptr);
+	SDL_FlushEvents(SDL_KEYDOWN, SDL_CONTROLLERBUTTONUP);
+
+	r.menu->open();
+	const bool arcadia = launched_by_arcadia();
+	Reality::MenuAction after = Reality::MenuAction::None;
+	int stick_x = 0, stick_y = 0; // last left-stick direction, for one move per push
+	Uint64 last = SDL_GetPerformanceCounter();
+	bool quit = false;
+	while (r.menu->is_open())
+	{
+		Reality::MenuInput in;
+		SDL_Event e;
+		while (SDL_PollEvent(&e))
+		{
+			switch (e.type)
+			{
+			case SDL_QUIT: quit = true; break;
+			case SDL_KEYDOWN:
+				if (e.key.repeat && e.key.keysym.scancode != SDL_SCANCODE_UP &&
+				    e.key.keysym.scancode != SDL_SCANCODE_DOWN && e.key.keysym.scancode != SDL_SCANCODE_LEFT &&
+				    e.key.keysym.scancode != SDL_SCANCODE_RIGHT)
+					break;
+				switch (e.key.keysym.scancode)
+				{
+				case SDL_SCANCODE_UP: in.up = true; break;
+				case SDL_SCANCODE_DOWN: in.down = true; break;
+				case SDL_SCANCODE_LEFT: in.left = true; break;
+				case SDL_SCANCODE_RIGHT: in.right = true; break;
+				case SDL_SCANCODE_RETURN:
+				case SDL_SCANCODE_KP_ENTER:
+				case SDL_SCANCODE_SPACE: in.accept = true; break;
+				case SDL_SCANCODE_ESCAPE:
+				case SDL_SCANCODE_F2:
+				case SDL_SCANCODE_BACKSPACE: in.cancel = true; break;
+				default: break;
+				}
+				break;
+			case SDL_CONTROLLERBUTTONDOWN:
+				switch (e.cbutton.button)
+				{
+				case SDL_CONTROLLER_BUTTON_DPAD_UP: in.up = true; break;
+				case SDL_CONTROLLER_BUTTON_DPAD_DOWN: in.down = true; break;
+				case SDL_CONTROLLER_BUTTON_DPAD_LEFT: in.left = true; break;
+				case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: in.right = true; break;
+				case SDL_CONTROLLER_BUTTON_A: in.accept = true; break;
+				case SDL_CONTROLLER_BUTTON_B:
+				case SDL_CONTROLLER_BUTTON_GUIDE: in.cancel = true; break;
+				default: break;
+				}
+				break;
+			case SDL_CONTROLLERAXISMOTION:
+				if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
+				{
+					const int dir = e.caxis.value > 20000 ? 1 : e.caxis.value < -20000 ? -1 : 0;
+					int &held = e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX ? stick_x : stick_y;
+					if (dir != held && dir != 0)
+					{
+						if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX)
+							(dir < 0 ? in.left : in.right) = true;
+						else
+							(dir < 0 ? in.up : in.down) = true;
+					}
+					held = dir;
+				}
+				break;
+			default: break;
+			}
+		}
+		if (quit)
+		{
+			r.menu->close();
+			after = Reality::MenuAction::Quit;
+			break;
+		}
+
+		follow_window_size(r);
+		const unsigned w = r.platform->get_surface_width(), h = r.platform->get_surface_height();
+		if (SDL_Window *win = game_window())
+		{
+			int mx = 0, my = 0, ww = 0, wh = 0;
+			const Uint32 buttons = SDL_GetMouseState(&mx, &my);
+			SDL_GetWindowSize(win, &ww, &wh);
+			if (SDL_GetMouseFocus() == win && ww > 0 && wh > 0)
+			{
+				in.mouse_valid = true;
+				in.mouse_x = float(mx) * float(w) / float(ww);
+				in.mouse_y = float(my) * float(h) / float(wh);
+				in.mouse_down = (buttons & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0;
+			}
+		}
+
+		Reality::MenuState state;
+		state.slot = core_state(M64CORE_SAVESTATE_SLOT);
+		state.muted = core_state(M64CORE_AUDIO_MUTE) != 0;
+		state.fast_forward = r.fast_forward;
+		state.fullscreen = core_state(M64CORE_VIDEO_MODE) == M64VIDEO_FULLSCREEN;
+		state.launched_by_arcadia = arcadia;
+
+		const Uint64 now = SDL_GetPerformanceCounter();
+		const float dt = float(double(now - last) / double(SDL_GetPerformanceFrequency()));
+		last = now;
+		const auto action = r.menu->update(in, state, w, h, dt);
+		switch (action)
+		{
+		case Reality::MenuAction::NextSlot: set_core_state(M64CORE_SAVESTATE_SLOT, (state.slot + 1) % 10); break;
+		case Reality::MenuAction::Sound: set_core_state(M64CORE_AUDIO_MUTE, state.muted ? 0 : 1); break;
+		case Reality::MenuAction::FastForward:
+			r.fast_forward = !r.fast_forward;
+			set_core_state(M64CORE_SPEED_LIMITER, r.fast_forward ? 0 : 1);
+			break;
+		case Reality::MenuAction::Fullscreen:
+			set_core_state(M64CORE_VIDEO_MODE, state.fullscreen ? M64VIDEO_WINDOWED : M64VIDEO_FULLSCREEN);
+			break;
+		case Reality::MenuAction::None: break;
+		default:
+			// Everything else closes the menu and runs once the game continues.
+			r.menu->close();
+			after = action;
+			break;
+		}
+		present_menu(r);
+		if (!g_settings.vsync)
+			SDL_Delay(15);
+	}
+
+	// Keep showing the paused game until the button that closed the menu is let go,
+	// so it does not reach the game.
+	const Uint32 release_start = SDL_GetTicks();
+	while (any_pad_button_down() && SDL_GetTicks() - release_start < 1500)
+	{
+		SDL_PumpEvents();
+		r.menu->update({}, {}, r.platform->get_surface_width(), r.platform->get_surface_height(), 1.0f / 60.0f);
+		present_menu(r);
+		SDL_Delay(10);
+	}
+	SDL_FlushEvents(SDL_KEYDOWN, SDL_CONTROLLERBUTTONUP);
+	SDL_SetEventFilter(core_filter, core_filter_data);
+
+	switch (after)
+	{
+	case Reality::MenuAction::SaveState: CoreDoCommand(M64CMD_STATE_SAVE, 0, nullptr); break;
+	case Reality::MenuAction::LoadState: CoreDoCommand(M64CMD_STATE_LOAD, 0, nullptr); break;
+	case Reality::MenuAction::Screenshot: CoreDoCommand(M64CMD_TAKE_NEXT_SCREENSHOT, 0, nullptr); break;
+	case Reality::MenuAction::Restart: CoreDoCommand(M64CMD_RESET, 0, nullptr); break;
+	case Reality::MenuAction::Quit: CoreDoCommand(M64CMD_STOP, 0, nullptr); break;
+	default: break;
+	}
+	log_message(M64MSG_INFO, "game menu closed");
+}
+
 // Length of each RDP command in 64-bit words, by command id.
 unsigned command_length(unsigned id)
 {
@@ -401,6 +727,7 @@ EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *context, voi
 {
 	g_debug_callback = debug_callback;
 	g_debug_context = context;
+	CoreDoCommand = (ptr_CoreDoCommand)GET_PROC(core, "CoreDoCommand");
 	ConfigOpenSection = (ptr_ConfigOpenSection)GET_PROC(core, "ConfigOpenSection");
 	ConfigSetDefaultInt = (ptr_ConfigSetDefaultInt)GET_PROC(core, "ConfigSetDefaultInt");
 	ConfigSetDefaultBool = (ptr_ConfigSetDefaultBool)GET_PROC(core, "ConfigSetDefaultBool");
@@ -470,6 +797,9 @@ EXPORT void CALL RomClosed(void)
 		if (g_renderer->processor)
 			g_renderer->processor->idle();
 		g_renderer->processor.reset();
+		// The menu's font texture and the last picture belong to the Vulkan device.
+		g_renderer->menu.reset();
+		g_renderer->shown.reset();
 		g_renderer->wsi.reset();
 		g_renderer->device.reset();
 		g_renderer->context.reset();
@@ -538,7 +868,12 @@ EXPORT void CALL UpdateScreen(void)
 	if (r.windowed)
 	{
 		auto image = processor.scanout(opts);
-		present(r, image);
+		if (image)
+			r.shown = image;
+		if (menu_requested())
+			run_menu(r);
+		else if (!r.fast_forward || (r.skipped++ % 4) == 0) // fast forward shows every 4th frame
+			present(r, image);
 	}
 	const unsigned vi = g_vi_count++;
 	const bool want = g_vi_hook ? g_vi_hook(vi) != 0 : false;

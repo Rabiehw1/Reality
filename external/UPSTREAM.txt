@@ -1,3 +1,4 @@
 mupen64plus-core eb403312affbf1e17ad3338367e9a998b2dc90a0
 mupen64plus-rsp-cxd4 2a4a30094fdb9f593157cfec978c6560212752fd
 parallel-rdp-standalone 388d70f5835b352d841d9d9e5a08c5de01470f41
+imgui: https://github.com/ocornut/imgui v1.91.5 (f401021d5a5d56fe2304056c391e78f81c8d4b8f) - core files only, unmodified; MIT

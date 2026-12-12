@@ -43,7 +43,6 @@
 #include <string_view>
 #include <vector>
 
-#include "game_menu.h"
 #include "m64p_common.h"
 #include "m64p_config.h"
 #include "m64p_frontend.h"
@@ -376,8 +375,6 @@ int g_pending_dump = -1;
 int vi_hook(unsigned vi)
 {
 	g_frame = vi + 1;
-	if (!g_test.headless)
-		game_menu::poll(CoreDoCommand);
 	// The picture asked for at the previous VI has been read back by now.
 	if (g_pending_dump >= 0)
 	{
@@ -445,6 +442,7 @@ int main(int argc, char **argv)
 		freopen_s(&console, "CONOUT$", "w", stderr);
 	}
 	fs::path rom_path, config_dir = default_config_dir(), log_path, logs_dir;
+	bool arcadia_config = false;
 	int fullscreen = -1, upscale = 0;   // from the command line; otherwise the saved settings
 	for (int i = 1; i < argc; i++)
 	{
@@ -453,7 +451,12 @@ int main(int argc, char **argv)
 		if (a == "--fullscreen") fullscreen = 1;
 		else if (a == "--windowed") fullscreen = 0;
 		else if (a == "--upscale") upscale = std::atoi(next().c_str());
-		else if (a == "--config-dir" || a == "-config_path") config_dir = next();
+		else if (a == "--config-dir") config_dir = next();
+		else if (a == "-config_path")
+		{
+			config_dir = next();
+			arcadia_config = true;
+		}
 		else if (a == "-logs_path") logs_dir = next();
 		else if (a == "--log") log_path = next();
 		else if (a == "--verbose") g_verbose = true;
@@ -524,8 +527,6 @@ int main(int argc, char **argv)
 	session::set_game(rom_path);
 	logf("game: %s", rom_path.string().c_str());
 
-	// The Windows-owned game menu can hold focus while the SDL game window is paused.
-	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 	if (!g_test.headless && SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0)
 		logf("error: SDL: %s", SDL_GetError());
 	if (g_test.headless)
@@ -634,6 +635,9 @@ int main(int argc, char **argv)
 		         title.compare(0, 16, "Hey You, Pikachu") == 0 ||
 		         title.compare(0, 19, "Pikachu Genki Dechu") == 0);
 		set_bool("Reality-Session", "VoiceTestAudio", g_test.headless && !g_test.presses.empty());
+		// As Titan decides it: Arcadia passes both its folders and a game. The game menu
+		// then offers "Return to library" instead of "Quit Reality".
+		set_bool("Reality-Session", "LaunchedByArcadia", arcadia_config && !logs_dir.empty());
 	}
 
 	for (auto &p : plugins)

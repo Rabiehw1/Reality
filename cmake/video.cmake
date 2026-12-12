@@ -15,11 +15,17 @@ foreach(f vulkan/buffer vulkan/buffer_pool vulkan/command_buffer vulkan/command_
 endforeach()
 list(APPEND PRDP_SOURCES ${PRDP}/volk/volk.c)
 
-add_library(reality-video SHARED ${CMAKE_SOURCE_DIR}/src/video/video_plugin.cpp ${PRDP_SOURCES})
+# Dear ImGui (MIT, external/imgui) draws the in-game menu.
+set(IMGUI ${CMAKE_SOURCE_DIR}/external/imgui)
+set(IMGUI_SOURCES ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp)
+
+add_library(reality-video SHARED ${CMAKE_SOURCE_DIR}/src/video/video_plugin.cpp
+    ${CMAKE_SOURCE_DIR}/src/video/game_menu.cpp ${PRDP_SOURCES} ${IMGUI_SOURCES})
 set_target_properties(reality-video PROPERTIES OUTPUT_NAME reality-video PREFIX "")
 target_include_directories(reality-video PRIVATE
     ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src/api
-    ${PRDP}/parallel-rdp ${PRDP}/vulkan ${PRDP}/vulkan-headers/include ${PRDP}/volk ${PRDP}/util)
+    ${PRDP}/parallel-rdp ${PRDP}/vulkan ${PRDP}/vulkan-headers/include ${PRDP}/volk ${PRDP}/util
+    ${IMGUI} ${CMAKE_SOURCE_DIR}/src/video)
 
 target_compile_definitions(reality-video PRIVATE VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(reality-video PRIVATE winmm)
+target_link_libraries(reality-video PRIVATE winmm SDL2::SDL2)

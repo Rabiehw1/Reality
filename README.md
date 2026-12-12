@@ -63,10 +63,18 @@ lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 | C buttons | Right stick (and Y = C-up) | I / J / K / L |
 | Start | Start | Enter |
 
+### Game menu
+
+The controller's **Guide** button, **Back + Start**, or **F2** opens the game menu over the
+paused game: the same Arcadia menu as Titan and Coppermine. It has Resume game, Save state,
+Load state, State slot, Screenshot, Restart game, Full screen, Sound on/off, Fast forward and
+Return to library (or Quit Reality when started on its own). Move with the D-pad, left
+stick, arrow keys or mouse; A or Enter chooses, B, Guide or Esc closes it.
+
 | Hotkey | Pad | Keyboard |
 |---|---|---|
-| Game menu (pauses gameplay) | Xbox Guide | F2 |
-| Quit to Arcadia | Back + Start | Esc |
+| Game menu | Guide, or Back + Start | F2 |
+| Quit to Arcadia | (from the game menu) | Esc |
 | Save / load state | Back + LB / Back + RB | F5 / F7 |
 | State slot | | 0-9 |
 | Screenshot | | F12 |

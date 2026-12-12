@@ -6,7 +6,8 @@
 //   Left/Right bumper -> L/R, Y -> C-up, Start -> Start, D-pad -> D-pad.
 // Paks per port in [Input-Reality] PortN: auto picks the Rumble Pak for games
 // that use it (from the ROM database) and the Controller Pak otherwise.
-// Hotkeys: Back + Start quits, Back + LB / RB saves / loads the state.
+// Hotkeys: Back + LB / RB saves / loads the state. Guide or Back + Start opens the
+// game menu (in the video plugin).
 // Keyboard (port 1): arrows = stick, X = A, C = B, Z = Z, A/S = L/R,
 //   I/J/K/L = C buttons, Enter = Start.
 //
@@ -203,8 +204,8 @@ bool held(SDL_GameController *p, const Binding &b)
 	return false;
 }
 
-// Back + Start quits, Back + left/right bumper saves/loads the state.
-// While Back is held the pad sends nothing to the game.
+// Back + left/right bumper saves/loads the state (Back + Start opens the game menu,
+// which the video plugin handles). While Back is held the pad sends nothing to the game.
 bool hotkeys(SDL_GameController *p)
 {
 	static bool armed = true;
@@ -216,12 +217,10 @@ bool hotkeys(SDL_GameController *p)
 	auto btn = [&](SDL_GameControllerButton x) { return SDL_GameControllerGetButton(p, x) != 0; };
 	const bool start = btn(SDL_CONTROLLER_BUTTON_START), lb = btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER),
 	           rb = btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
-	if (armed && g_core_command && (start || lb || rb))
+	if (armed && g_core_command && !start && (lb || rb))
 	{
 		armed = false;
-		if (start)
-			g_core_command(M64CMD_STOP, 0, nullptr);
-		else if (lb)
+		if (lb)
 			g_core_command(M64CMD_STATE_SAVE, 0, nullptr);
 		else
 			g_core_command(M64CMD_STATE_LOAD, 0, nullptr);

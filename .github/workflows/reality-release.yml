@@ -122,7 +122,8 @@ jobs:
         $licenses = Join-Path $pkg "licenses"
         New-Item -ItemType Directory -Force -Path $licenses, "$pkg\data" | Out-Null
         Copy-Item build\bin\*.exe, build\bin\*.dll -Destination $pkg
-        Copy-Item build\bin\data\* -Destination "$pkg\data"
+        Copy-Item build\bin\data\* -Destination "$pkg\data" -Recurse
+        if (-not (Test-Path "$pkg\data\fonts\MaterialSymbolsOutlined_Filled-Regular.ttf")) { throw "menu icon font missing" }
         Copy-Item C:\vcpkg\installed\x64-windows\bin\*.dll -Destination $pkg
         Get-ChildItem $pkg -Filter *.dll | ForEach-Object { $_.Name }
         foreach ($need in "SDL2.dll", "libpng16.dll") {
@@ -136,6 +137,7 @@ jobs:
         Copy-Item external\parallel-rdp\LICENSE "$licenses\parallel-rdp-LICENSE.txt"
         Copy-Item external\rsp-cxd4\COPYING "$licenses\rsp-cxd4-COPYING.txt"
         Copy-Item gcdb\LICENSE "$licenses\SDL_GameControllerDB-LICENSE.txt"
+        Copy-Item external\imgui\LICENSE.txt "$licenses\imgui-LICENSE.txt"
         Copy-Item gcdb\gamecontrollerdb.txt $pkg
         Copy-Item LICENSE "$pkg\LICENSE.txt"
         Copy-Item README.md $pkg
