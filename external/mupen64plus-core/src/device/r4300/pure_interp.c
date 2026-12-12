@@ -60,9 +60,7 @@ static void InterpretOpcode(struct r4300_core* r4300);
       { \
         r4300->interp_PC.addr += 4; \
         r4300->delay_slot=1; \
-        if (trace_menu)
-       trace_kiwame_menu(r4300);
-     InterpretOpcode(r4300); \
+        InterpretOpcode(r4300); \
         cp0_update_count(r4300); \
         r4300->delay_slot=0; \
         if (take_jump && !r4300->skip_jump) \
@@ -775,6 +773,12 @@ static void trace_kiwame_menu(struct r4300_core* cpu)
     case 0x8014f9ec:
     case 0x8014fba0:
     case 0x8014fc60:
+    case 0x801503b0:
+    case 0x801503d0:
+    case 0x80150444:
+    case 0x80150458:
+    case 0x80150460:
+    case 0x801504bc:
     {
         const int64_t* regs = r4300_regs(cpu);
         DebugMessage(M64MSG_INFO, "Kiwame flow pc=%08x v0=%08x s0=%08x sp=%08x ra=%08x",
