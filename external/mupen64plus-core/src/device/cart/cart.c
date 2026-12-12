@@ -250,7 +250,7 @@ static uint8_t smartmedia_data(struct smartmedia_slot* slot)
         }
         break;
     case SMARTMEDIA_READ_STATUS:
-        return 0x40; /* Ready and write protected. */
+        return 0xc0; /* NAND ready; the cartridge reports write protection separately. */
     case SMARTMEDIA_READ_PAGE:
     case SMARTMEDIA_READ_SECOND_HALF:
     case SMARTMEDIA_READ_SPARE:
