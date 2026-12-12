@@ -51,6 +51,7 @@ typedef struct _rom_params
    char *cheats;
    m64p_system_type systemtype;
    unsigned int count_per_op_denom_pot;
+   int libdragon_ipl3;
    char headername[21];  /* ROM Name as in the header, removing trailing whitespace */
 } rom_params;
 

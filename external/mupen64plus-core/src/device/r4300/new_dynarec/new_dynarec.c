@@ -8923,6 +8923,12 @@ static int new_recompile_block_impl(int addr)
     source = (u_int *)((uintptr_t)g_dev.rdram.dram+start-(uintptr_t)0x80000000);
     pagelimit = 0x80800000;
   }
+  else if (ROM_PARAMS.libdragon_ipl3 && (start & 0xd0000000u) == 0x90000000u &&
+           rom_address(start) < (g_dev.cart.cart_rom.rom_size & ~(size_t)3)) {
+    const u_int offset = rom_address(start);
+    source = (u_int *)(g_dev.cart.cart_rom.rom + offset);
+    pagelimit = (start & 0xf0000000u) + (g_dev.cart.cart_rom.rom_size & ~(size_t)3);
+  }
   else if ((signed int)addr >= (signed int)0xC0000000) {
     //DebugMessage(M64MSG_VERBOSE, "addr=%x mm=%x",(u_int)addr,(g_dev.r4300.new_dynarec_hot_state.memory_map[start>>12]<<2));
     //if(g_dev.r4300.cp0.tlb.LUT_r[start>>12])
@@ -9482,7 +9488,7 @@ static int new_recompile_block_impl(int addr)
       else {
         if(stop_after_jal) done=1;
         // Stop on BREAK
-        if((source[i+1]&0xfc00003f)==0x0d) done=1;
+        if(start+i*4+4<pagelimit && (source[i+1]&0xfc00003f)==0x0d) done=1;
       }
       // Don't recompile stuff that's already compiled
       if(check_addr(start+i*4+4)) done=1;
