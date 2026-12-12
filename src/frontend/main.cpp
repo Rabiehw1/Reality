@@ -396,7 +396,7 @@ int vi_hook(unsigned vi)
             // Start at port one, then exercise one player's controls at a time.
             const int active = vi < 1200 ? 0 : (vi / 1200 - 1) % 4;
             for (int port = 0; port < 4; ++port)
-                g_scripted_input(port, port == active ? value : 0);
+                g_scripted_input(port, (port == active || (port < 2 && std::getenv("REALITY_TEST_PAIR"))) ? value : 0);
         }
         else
             g_scripted_input(0, value);

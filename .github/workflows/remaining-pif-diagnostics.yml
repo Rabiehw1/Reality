@@ -2,7 +2,7 @@ name: Reality Windows PIF diagnostics
 on:
   push:
     branches:
-      - compat/remaining-multiplayer-input
+      - compat/remaining-two-player-orders
 permissions:
   contents: read
 jobs:
@@ -116,4 +116,3 @@ jobs:
       with:
         name: reality-windows-x86_64
         path: reality-${{ env.VERSION }}-windows-x86_64.zip
-
