@@ -24,6 +24,7 @@
 
 #include <assert.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "api/callbacks.h"
@@ -333,8 +334,38 @@ void write_pif_mem(void* opaque, uint32_t address, uint32_t value, uint32_t mask
 }
 
 
+
+/* Temporary opt-in diagnostics for homebrew input. */
+static void trace_pif_input(struct pif* pif, const char* stage)
+{
+    static unsigned int remaining = 160;
+    const char* const enabled = getenv("REALITY_TRACE_PIF_INPUT");
+    if (enabled == NULL || remaining == 0)
+        return;
+    --remaining;
+
+    char hex[PIF_RAM_SIZE * 2 + 1];
+    const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < PIF_RAM_SIZE; ++i) {
+        uint8_t value = pif->ram[i];
+        hex[i * 2] = digits[value >> 4];
+        hex[i * 2 + 1] = digits[value & 15];
+    }
+    hex[PIF_RAM_SIZE * 2] = 0;
+
+    DebugMessage(M64MSG_INFO, "PIF input %s bytes=%s", stage, hex);
+    for (size_t i = 0; i < PIF_CHANNELS_COUNT; ++i) {
+        const struct pif_channel* const channel = &pif->channels[i];
+        if (channel->tx != NULL && channel->tx >= pif->ram
+            && channel->tx < pif->ram + PIF_RAM_SIZE)
+            DebugMessage(M64MSG_INFO, "PIF input channel %u offset=%u",
+                (unsigned)i, (unsigned)(channel->tx - pif->ram));
+    }
+}
+
 void process_pif_ram(struct pif* pif)
 {
+    trace_pif_input(pif, "write");
     uint8_t flags = pif->ram[0x3f];
     uint8_t clrmask = 0x00;
     size_t k;
@@ -388,6 +419,7 @@ void process_pif_ram(struct pif* pif)
 
 void update_pif_ram(struct pif* pif)
 {
+    trace_pif_input(pif, "read");
     size_t k;
 
     /* perform PIF/Channel communications */
