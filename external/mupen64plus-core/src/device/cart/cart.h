@@ -52,6 +52,7 @@ struct smartmedia_slot
     uint8_t ecc_byte[2];
     uint8_t ecc_bit[2];
     uint16_t page;
+    uint16_t selected_column;
     uint32_t offset;
     uint32_t image_size;
     uint8_t failed;
@@ -92,6 +93,7 @@ void init_cart(struct cart* cart,
 void poweron_cart(struct cart* cart);
 
 int cart_has_smartmedia(void);
+void poweron_cart_smartmedia(struct cart* cart);
 void open_cart_smartmedia(struct cart* cart, const char* path);
 void close_cart_smartmedia(struct cart* cart);
 void read_cart_smartmedia(void* opaque, uint32_t address, uint32_t* value);
