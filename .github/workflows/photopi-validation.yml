@@ -57,7 +57,7 @@ jobs:
     - name: Verify SmartMedia NAND persistence
       shell: pwsh
       run: |
-        cl /nologo /TC /std:c11 /I external/mupen64plus-core/src /I external/mupen64plus-core/src/api /I C:/vcpkg/installed/x64-windows/include .github/photopi-card-test.c external/mupen64plus-core/src/device/cart/smartmedia.c /Fe:card-test.exe
+        cl /nologo /TC /std:c11 /I external/mupen64plus-core/src /I external/mupen64plus-core/src/api /I external/mupen64plus-core/subprojects/md5 /I C:/vcpkg/installed/x64-windows/include .github/photopi-card-test.c external/mupen64plus-core/src/device/cart/smartmedia.c /Fe:card-test.exe
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         $image = Join-Path $env:RUNNER_TEMP "photopi-$env:GITHUB_RUN_ID.sm"
         & ./card-test.exe $image
