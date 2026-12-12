@@ -1,8 +1,12 @@
 // Reality's in-game menu. See game_menu.h.
 //
-// Layout, colours and navigation match the Arcadia game menu in Titan and
-// Coppermine: a cream card with "Resume game" across the top, two columns of tiles,
-// and "Return to library" below a rule. The focused tile is Arcadia blue.
+// The main page is the Arcadia game menu, built as Coppermine builds it
+// (ui/xui/popup-menu.cc, RootPopupMenu): a 720-pixel cream card; "Game menu" in
+// Roboto Condensed 26 with a close button; the "ARCADIA / ..." caption; tiles in
+// Roboto Condensed 34 with Font Awesome icons, 1.85 lines tall: Resume game; Save
+// state, Load state; Controllers, Settings; Change disc, Screenshot; Restart game,
+// Manage saves; and, below a rule, a borderless blue "Return to library". The N64
+// has no discs, so Change disc is shown greyed out to keep the layout.
 //
 // The Settings page lists every setting in the emulator's registry (Mupen64Plus's
 // configuration API): the core's, the hotkeys, the RSP's and Reality's plugins'. A
@@ -20,6 +24,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <vector>
 
@@ -63,13 +70,26 @@ constexpr ImWchar kIconRanges[] = {
 	kIconControllers, kIconControllers, kIconChevronLeft, kIconChevronRight, kIconLock, kIconLock, 0,
 };
 
-// Main page: tile 0 spans the card, tiles 1-10 are two columns, the footer is below a rule.
-constexpr int kLastTile = 10;
+// Font Awesome 6 code points, as Coppermine's menu uses them (IconsFontAwesome6.h).
+constexpr ImWchar kFaCirclePlay = 0xf144;
+constexpr ImWchar kFaDownload = 0xf019;
+constexpr ImWchar kFaClockRotateLeft = 0xf1da;
+constexpr ImWchar kFaGamepad = 0xf11b;
+constexpr ImWchar kFaGears = 0xf085;
+constexpr ImWchar kFaCompactDisc = 0xf51f;
+constexpr ImWchar kFaCamera = 0xf030;
+constexpr ImWchar kFaArrowsRotate = 0xf021;
+constexpr ImWchar kFaFloppyDisk = 0xf0c7;
+constexpr ImWchar kFaArrowLeft = 0xf060;
+constexpr ImWchar kFaRanges[] = {0xf000, 0xf8ff, 0}; // ICON_MIN_FA .. ICON_MAX_FA
+
+// Main page: tile 0 spans the card, tiles 1-8 are two columns, the footer is below a rule.
+constexpr int kLastTile = 8;
 constexpr int kFooter = kLastTile + 1;
 enum Tile
 {
-	TileResume, TileSave, TileLoad, TileControllers, TileSettings, TileSlot, TileScreenshot,
-	TileRestart, TileFullscreen, TileSound, TileFastForward,
+	TileResume, TileSave, TileLoad, TileControllers, TileSettings, TileChangeDisc, TileScreenshot,
+	TileRestart, TileManageSaves,
 };
 
 constexpr ImU32 kBlue = IM_COL32(15, 35, 173, 255);
@@ -372,13 +392,32 @@ struct GameMenu::Impl
 	Vulkan::Device *device = nullptr;
 	Vulkan::Program *program = nullptr;
 	Vulkan::ImageHandle font_image;
-	std::string text_font, icon_font;
+	std::string text_font, icon_font, menu_fonts;
 	ImGuiContext *context = nullptr;
-	float font_px = 0.0f; // size the atlas was built for
+	float font_px = 0.0f;    // Settings text size the atlas was built for
+	float font_scale = 0.0f; // menu scale the atlas was built for
+	ImFont *body = nullptr;    // Settings pages: Segoe UI + Material Symbols
+	ImFont *caption = nullptr; // Roboto Medium 16
+	ImFont *medium = nullptr;  // Roboto Condensed 26
+	ImFont *tiles = nullptr;   // Roboto Condensed 34 + Font Awesome 18
+	bool has_fa = false;
 	bool has_icons = false;
 	bool open = false;
 	int item = 0;
 	bool mouse_was_down = false;
+
+	// Load state and Manage saves pages
+	enum class Page { Main, Settings, States, Saves } page_kind = Page::Main;
+	struct SaveFile
+	{
+		std::filesystem::path path;
+		std::string label, detail;
+		int slot = -1; // save states
+	};
+	std::vector<SaveFile> files;
+	int file_row = 0, previous_file_row = -1;
+	bool confirm_delete = false;
+	int slot_chosen = 0;
 
 	// Settings page
 	ConfigApi config;
@@ -398,21 +437,24 @@ struct GameMenu::Impl
 			ImGui::DestroyContext(context);
 	}
 
-	void build_fonts(float px)
+	void build_fonts(float px, float scale)
 	{
 		ImGuiIO &io = ImGui::GetIO();
 		io.Fonts->Clear();
+		auto font_file = [&](const char *name) { return menu_fonts + name; };
+
+		// Settings pages: Segoe UI with Material Symbols.
 		ImFontConfig text;
 		text.OversampleH = 2;
 		text.OversampleV = 2;
-		ImFont *font = nullptr;
+		body = nullptr;
 		if (file_exists(text_font))
-			font = io.Fonts->AddFontFromFileTTF(text_font.c_str(), px, &text);
-		if (!font)
+			body = io.Fonts->AddFontFromFileTTF(text_font.c_str(), px, &text);
+		if (!body)
 		{
 			ImFontConfig fallback;
 			fallback.SizePixels = px;
-			font = io.Fonts->AddFontDefault(&fallback);
+			body = io.Fonts->AddFontDefault(&fallback);
 		}
 		has_icons = false;
 		if (file_exists(icon_font))
@@ -424,7 +466,29 @@ struct GameMenu::Impl
 			icons.GlyphMinAdvanceX = px * 1.2f;
 			has_icons = io.Fonts->AddFontFromFileTTF(icon_font.c_str(), px * 1.15f, &icons, kIconRanges) != nullptr;
 		}
-		io.FontDefault = font;
+
+		// The Arcadia game menu, at Coppermine's sizes (FontManager::Rebuild).
+		auto menu_font = [&](const char *file, float size) -> ImFont * {
+			const std::string path = font_file(file);
+			if (file_exists(path))
+				if (ImFont *f = io.Fonts->AddFontFromFileTTF(path.c_str(), size * scale))
+					return f;
+			return body;
+		};
+		caption = menu_font("Roboto-Medium.ttf", 16.0f);
+		medium = menu_font("RobotoCondensed-Regular.ttf", 26.0f);
+		tiles = menu_font("RobotoCondensed-Regular.ttf", 34.0f);
+		has_fa = false;
+		const std::string fa = font_file("font_awesome_6_1_1_solid.min.otf");
+		if (tiles != body && file_exists(fa))
+		{
+			ImFontConfig icons;
+			icons.MergeMode = true;
+			icons.GlyphOffset = ImVec2(0, -3 * scale);
+			icons.GlyphMinAdvanceX = 32.0f * scale;
+			has_fa = io.Fonts->AddFontFromFileTTF(fa.c_str(), 18.0f * scale, &icons, kFaRanges) != nullptr;
+		}
+		io.FontDefault = body;
 
 		unsigned char *pixels = nullptr;
 		int w = 0, h = 0;
@@ -437,10 +501,16 @@ struct GameMenu::Impl
 		io.Fonts->SetTexID(ImTextureID(reinterpret_cast<uintptr_t>(&font_image->get_view())));
 		io.Fonts->ClearTexData();
 		font_px = px;
+		font_scale = scale;
 
 		ImGuiStyle &style = ImGui::GetStyle();
 		style = ImGuiStyle();
 		ImGui::StyleColorsLight(&style);
+	}
+
+	std::string fa_label(ImWchar icon, const char *text) const
+	{
+		return has_fa ? utf8(icon) + "  " + text : std::string(text);
 	}
 
 	std::string label(ImWchar icon, const char *text) const
@@ -459,6 +529,16 @@ struct GameMenu::Impl
 			--item;
 		else if (dx > 0 && i > 0 && i < kLastTile && i % 2 == 1)
 			++item;
+		// Change disc is greyed out on the N64: step past it, or stay put.
+		if (item == TileChangeDisc)
+		{
+			if (dy > 0)
+				item = TileRestart;
+			else if (dy < 0)
+				item = TileControllers;
+			else
+				item = i;
+		}
 	}
 
 	// ----- settings model -----
@@ -818,6 +898,225 @@ struct GameMenu::Impl
 		return false;
 	}
 
+	// ----- Load state and Manage saves -----
+
+	std::string session_string(const char *key) const
+	{
+		if (!have_config())
+			return {};
+		m64p_handle section = nullptr;
+		if (config.open_section("Reality-Session", &section) != M64ERR_SUCCESS)
+			return {};
+		char buf[1024] = {};
+		if (config.get_parameter(section, key, M64TYPE_STRING, buf, int(sizeof(buf))) != M64ERR_SUCCESS)
+			return {};
+		return buf;
+	}
+
+	static std::string when(const std::filesystem::path &p)
+	{
+		std::error_code ec;
+		const auto t = std::filesystem::last_write_time(p, ec);
+		if (ec)
+			return {};
+		const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+		    t - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+		const std::time_t tt = std::chrono::system_clock::to_time_t(sys);
+		std::tm tm{};
+#ifdef _WIN32
+		localtime_s(&tm, &tt);
+#else
+		localtime_r(&tt, &tm);
+#endif
+		char buf[64];
+		std::strftime(buf, sizeof(buf), "%d %b %Y  %H:%M", &tm);
+		return buf;
+	}
+
+	// This game's save files. The front end records the folders and the names the
+	// core can use for this game (Reality-Session SaveFolder, StateFolder, SaveNames).
+	void load_files(bool states_only)
+	{
+		files.clear();
+		std::vector<std::string> names;
+		const std::string joined = session_string("SaveNames");
+		size_t start = 0;
+		while (start <= joined.size())
+		{
+			const size_t bar = joined.find('|', start);
+			const std::string name = joined.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+			if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end())
+				names.push_back(name);
+			if (bar == std::string::npos)
+				break;
+			start = bar + 1;
+		}
+		const auto saves = std::filesystem::u8path(session_string("SaveFolder"));
+		const auto states = std::filesystem::u8path(session_string("StateFolder"));
+		std::error_code ec;
+		if (!states_only)
+		{
+			const std::pair<const char *, const char *> kinds[] = {
+				{".eep", "Cartridge save (EEPROM)"}, {".sra", "Cartridge save (SRAM)"},
+				{".fla", "Cartridge save (FlashRAM)"}, {".mpk", "Controller Pak"}};
+			for (const auto &name : names)
+				for (const auto &k : kinds)
+				{
+					const auto path = saves / std::filesystem::u8path(name + k.first);
+					if (std::filesystem::is_regular_file(path, ec))
+					{
+						const auto bytes = std::filesystem::file_size(path, ec);
+						files.push_back({path, k.second, when(path) + "   " + std::to_string(bytes / 1024) + " KB"});
+					}
+				}
+		}
+		for (int slot = 0; slot < 10; slot++)
+		{
+			SaveFile f;
+			f.slot = slot;
+			f.label = "Save state, slot " + std::to_string(slot);
+			for (const auto &name : names)
+			{
+				const auto path = states / std::filesystem::u8path(name + ".st" + std::to_string(slot));
+				if (std::filesystem::is_regular_file(path, ec))
+				{
+					f.path = path;
+					f.detail = when(path);
+				}
+			}
+			if (!f.path.empty() || states_only)
+			{
+				if (f.path.empty())
+					f.detail = "Empty";
+				files.push_back(std::move(f));
+			}
+		}
+		file_row = std::clamp(file_row, 0, std::max(0, int(files.size()) - 1));
+		previous_file_row = -1;
+		confirm_delete = false;
+	}
+
+	void open_files_page(Page kind, int current_slot)
+	{
+		page_kind = kind;
+		message.clear();
+		file_row = 0;
+		load_files(kind == Page::States);
+		if (kind == Page::States)
+			file_row = std::clamp(current_slot, 0, 9);
+	}
+
+	// One frame of input on Load state / Manage saves. Returns 1 to close the page,
+	// 2 when a state was chosen to load.
+	int files_input(const MenuInput &in)
+	{
+		if (confirm_delete)
+		{
+			if (in.accept && file_row < int(files.size()))
+			{
+				std::error_code ec;
+				std::filesystem::remove(files[size_t(file_row)].path, ec);
+				message = ec ? "Could not delete it: " + ec.message() : "Deleted " + files[size_t(file_row)].label + ".";
+				load_files(false);
+			}
+			else if (in.cancel || in.accept)
+				confirm_delete = false;
+			return 0;
+		}
+		if (in.cancel)
+			return 1;
+		if (in.up && file_row > 0)
+			file_row--;
+		if (in.down && file_row + 1 < int(files.size()))
+			file_row++;
+		if (in.up || in.down)
+			message.clear();
+		if (in.accept && file_row < int(files.size()))
+		{
+			const SaveFile &f = files[size_t(file_row)];
+			if (page_kind == Page::States)
+			{
+				if (f.path.empty())
+					message = "Slot " + std::to_string(f.slot) + " is empty.";
+				else
+				{
+					slot_chosen = f.slot;
+					return 2;
+				}
+			}
+			else
+				confirm_delete = true;
+		}
+		return 0;
+	}
+
+	void draw_files(float line, float full, float card_height)
+	{
+		ImGuiIO &io = ImGui::GetIO();
+		const bool states = page_kind == Page::States;
+		if (files.empty())
+			ImGui::TextWrapped("%s", "There are no saves for this game yet.");
+		else
+		{
+			const float row_h = line * 1.5f;
+			const float wanted = (row_h + ImGui::GetStyle().ItemSpacing.y) * float(files.size());
+			const float list_h = std::max(row_h * 3.0f, std::min(wanted, card_height - line * 9.5f));
+			ImGui::BeginChild("files", ImVec2(full, list_h));
+			const float row_w = ImGui::GetContentRegionAvail().x;
+			for (int i = 0; i < int(files.size()); i++)
+			{
+				const SaveFile &f = files[size_t(i)];
+				const bool focused = i == file_row;
+				std::string value = f.detail;
+				if (focused && confirm_delete)
+					value = "A delete   B keep";
+				if (focused)
+				{
+					ImGui::PushStyleColor(ImGuiCol_Button, confirm_delete ? IM_COL32(160, 30, 30, 255) : kBlue);
+					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, confirm_delete ? IM_COL32(160, 30, 30, 255) : kBlue);
+					ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
+				}
+				ImGui::PushID(i);
+				const ImVec2 pos = ImGui::GetCursorScreenPos();
+				if (ImGui::Button(f.label.c_str(), ImVec2(row_w, row_h)) && !confirm_delete)
+				{
+					file_row = i;
+					MenuInput click;
+					click.accept = true;
+					pending_click = files_input(click);
+				}
+				if (ImGui::IsItemHovered() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) && !confirm_delete)
+					file_row = i;
+				const float vw = ImGui::CalcTextSize(value.c_str()).x;
+				ImGui::GetWindowDrawList()->AddText(
+				    ImVec2(pos.x + row_w - line * 0.6f - vw, pos.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f),
+				    focused ? IM_COL32_WHITE : (f.path.empty() ? IM_COL32(120, 120, 120, 255) : kBlue), value.c_str());
+				ImGui::PopID();
+				if (focused)
+				{
+					ImGui::PopStyleColor(3);
+					if (file_row != previous_file_row)
+						ImGui::SetScrollHereY();
+				}
+			}
+			previous_file_row = file_row;
+			ImGui::EndChild();
+		}
+		ImGui::PushTextWrapPos(0.0f);
+		if (!message.empty())
+			ImGui::TextColored(kGrey, "%s", message.c_str());
+		else if (states)
+			ImGui::TextColored(kGrey, "%s", "Loading a state replaces the game's progress since then.");
+		else
+			ImGui::TextColored(kGrey, "%s",
+			                   "Deleting a cartridge save or Controller Pak takes effect when the game next starts; "
+			                   "until then the game keeps what it has loaded.");
+		ImGui::PopTextWrapPos();
+		ImGui::TextColored(kGrey, "%s", states ? "A load   B back" : "A delete   B back");
+	}
+
+	int pending_click = 0;
+
 	void draw_settings(const MenuState &state, float line, float full, float card_height)
 	{
 		(void)state;
@@ -945,12 +1244,16 @@ GameMenu::GameMenu() : impl(new Impl)
 
 GameMenu::~GameMenu() = default;
 
-bool GameMenu::init(Vulkan::Device &device, const std::string &text_font, const std::string &icon_font)
+bool GameMenu::init(Vulkan::Device &device, const std::string &text_font, const std::string &icon_font,
+                    const std::string &menu_fonts)
 {
 	auto &d = *impl;
 	d.device = &device;
 	d.text_font = text_font;
 	d.icon_font = icon_font;
+	d.menu_fonts = menu_fonts;
+	if (!d.menu_fonts.empty() && d.menu_fonts.back() != '/' && d.menu_fonts.back() != '\\')
+		d.menu_fonts += '/';
 
 	Vulkan::ResourceLayout vertex_layout;
 	vertex_layout.input_mask = 0x7;  // position, uv, colour
@@ -990,6 +1293,7 @@ void GameMenu::open()
 {
 	impl->open = true;
 	impl->settings = false;
+	impl->page_kind = Impl::Page::Main;
 	impl->item = 0;
 }
 
@@ -1024,11 +1328,12 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 	ImGuiContext *previous = ImGui::GetCurrentContext();
 	ImGui::SetCurrentContext(d.context);
 
-	// Size the text to the output: about 1/36 of its height, as Titan's menu is on a
-	// 1080p screen.
+	// Settings pages: text about 1/36 of the output height. The game menu: Coppermine's
+	// sizes times its scale.
 	const float px = std::round(std::clamp(float(height) / 36.0f, 15.0f, 60.0f));
-	if (std::fabs(px - d.font_px) > 0.5f)
-		d.build_fonts(px);
+	const float scale = std::max(1.0f, state.ui_scale);
+	if (std::fabs(px - d.font_px) > 0.5f || std::fabs(scale - d.font_scale) > 0.01f)
+		d.build_fonts(px, scale);
 
 	ImGuiIO &io = ImGui::GetIO();
 	io.DisplaySize = ImVec2(float(width), float(height));
@@ -1045,12 +1350,22 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 	if (input.wheel != 0.0f)
 		io.AddMouseWheelEvent(0.0f, input.wheel);
 
+	using Page = Impl::Page;
 	int chosen = -1;
 	bool close_requested = false;
+	MenuAction result = MenuAction::None;
 	if (d.open && d.settings)
 	{
 		if (d.settings_input(input))
 			d.close_settings();
+	}
+	else if (d.open && d.page_kind != Page::Main)
+	{
+		const int r = d.files_input(input);
+		if (r == 2)
+			result = MenuAction::LoadState;
+		else if (r == 1)
+			d.page_kind = Page::Main;
 	}
 	else if (d.open)
 	{
@@ -1063,8 +1378,105 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 	}
 
 	ImGui::NewFrame();
-	if (d.open)
+	if (d.open && !d.settings && d.page_kind == Page::Main)
 	{
+		// The Arcadia game menu, as Coppermine draws it (PopupMenu::Draw, RootPopupMenu).
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale, 12 * scale));
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * scale, 5 * scale));
+		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6 * scale);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * scale, 8 * scale));
+		ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+		ImGui::PushStyleColor(ImGuiCol_WindowBg, kPaper);
+		ImGui::PushStyleColor(ImGuiCol_Text, kInk);
+		ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(238, 233, 226, 255));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(210, 217, 250, 255));
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(181, 193, 249, 255));
+		ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
+		                        ImVec2(0.5f, 0.5f));
+		ImGui::SetNextWindowSize(ImVec2(std::max(1.0f, std::min(720.0f * scale, io.DisplaySize.x - 16.0f)), 0),
+		                         ImGuiCond_Always);
+		ImGui::SetNextWindowBgAlpha(0.98f);
+		ImGui::PushFont(d.caption);
+		if (ImGui::Begin("###PopupMenu", nullptr,
+		                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+		                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav))
+		{
+			const float panel_width = ImGui::GetContentRegionAvail().x;
+			const float gap = ImGui::GetStyle().ItemSpacing.x;
+			const float tile_width = (panel_width - gap) / 2.0f;
+
+			ImGui::PushFont(d.medium);
+			ImGui::TextUnformatted("Game menu");
+			ImGui::PopFont();
+			ImGui::SameLine();
+			const float close_width = ImGui::CalcTextSize("x").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - close_width));
+			if (ImGui::Button("x##CloseGameMenu"))
+				close_requested = true;
+			ImGui::TextColored(kGrey, "%s", state.launched_by_arcadia ? "ARCADIA / REALITY" : "REALITY");
+			ImGui::PushFont(d.tiles);
+			const float tile_height = ImGui::GetTextLineHeightWithSpacing() * 1.85f;
+			ImGui::PopFont();
+
+			auto tile = [&](int index, const std::string &label, float width, bool footer = false,
+			                bool disabled = false) {
+				ImGui::PushFont(d.tiles);
+				ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, footer ? 0.0f : 1.0f);
+				ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(179, 174, 165, 255));
+				const bool focused = d.item == index;
+				ImGui::PushStyleColor(ImGuiCol_Button, focused ? kBlue : kPaper);
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, focused ? kBlue : IM_COL32(226, 231, 252, 255));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, kBlue);
+				ImGui::PushStyleColor(ImGuiCol_Text, focused ? IM_COL32_WHITE
+				                                     : footer ? kBlue
+				                                     : disabled ? IM_COL32(160, 156, 150, 255)
+				                                                : kInk);
+				if (disabled)
+				{
+					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kPaper);
+					ImGui::PushStyleColor(ImGuiCol_ButtonActive, kPaper);
+				}
+				ImGui::PushID(index);
+				const bool pressed = ImGui::Button(label.c_str(), ImVec2(width, tile_height)) && !disabled;
+				if (!disabled && ImGui::IsItemHovered() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f))
+					d.item = index;
+				ImGui::PopID();
+				ImGui::PopStyleColor(disabled ? 7 : 5);
+				ImGui::PopStyleVar();
+				ImGui::PopFont();
+				if (pressed)
+					chosen = index;
+			};
+
+			tile(TileResume, d.fa_label(kFaCirclePlay, "Resume game"), panel_width);
+			tile(TileSave, d.fa_label(kFaDownload, "Save state"), tile_width);
+			ImGui::SameLine();
+			tile(TileLoad, d.fa_label(kFaClockRotateLeft, "Load state"), tile_width);
+			tile(TileControllers, d.fa_label(kFaGamepad, "Controllers"), tile_width);
+			ImGui::SameLine();
+			tile(TileSettings, d.fa_label(kFaGears, "Settings"), tile_width);
+			tile(TileChangeDisc, d.fa_label(kFaCompactDisc, "Change disc"), tile_width, false, true);
+			ImGui::SameLine();
+			tile(TileScreenshot, d.fa_label(kFaCamera, "Screenshot"), tile_width);
+			tile(TileRestart, d.fa_label(kFaArrowsRotate, "Restart game"), tile_width);
+			ImGui::SameLine();
+			tile(TileManageSaves, d.fa_label(kFaFloppyDisk, "Manage saves"), tile_width);
+			ImGui::Spacing();
+			ImGui::Separator();
+			tile(kFooter, d.fa_label(kFaArrowLeft, state.launched_by_arcadia ? "Return to library" : "Quit Reality"),
+			     panel_width, true);
+		}
+		ImGui::End();
+		ImGui::PopFont();
+		ImGui::PopStyleColor(5);
+		ImGui::PopStyleVar(7);
+	}
+	else if (d.open)
+	{
+		// Reality's own pages: Settings, Load state, Manage saves.
+		ImGui::PushFont(d.body);
 		const float line = ImGui::GetTextLineHeightWithSpacing();
 		const float card_width = std::max(1.0f, std::min(line * 39.0f, io.DisplaySize.x - line));
 		const float card_height = std::max(1.0f, io.DisplaySize.y - line);
@@ -1084,87 +1496,48 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 		ImGui::PushStyleColor(ImGuiCol_Button, kPaper);
 		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(226, 231, 252, 255));
 		ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(210, 218, 252, 255));
-		if (ImGui::Begin("Game menu###RealityGameMenu", nullptr,
+		if (ImGui::Begin("Reality page###RealityPage", nullptr,
 		                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
 		                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
 		                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
 		                     ImGuiWindowFlags_NoScrollbar))
 		{
-			ImGui::TextUnformatted(d.settings ? "Settings" : "Game menu");
+			const char *title = d.settings ? "Settings" : d.page_kind == Page::States ? "Load state" : "Manage saves";
+			ImGui::TextUnformatted(title);
 			ImGui::SameLine();
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - line));
-			if (ImGui::SmallButton("x##CloseGameMenu"))
+			if (ImGui::SmallButton("x##ClosePage"))
 			{
 				if (d.settings)
 					d.close_settings();
 				else
-					close_requested = true;
+					d.page_kind = Page::Main;
 			}
 			ImGui::TextColored(kGrey, "%s", state.launched_by_arcadia ? "ARCADIA / REALITY" : "REALITY");
-
 			const float full = ImGui::GetContentRegionAvail().x;
 			if (d.settings)
 				d.draw_settings(state, line, full, card_height);
 			else
-			{
-				char slot_text[32];
-				std::snprintf(slot_text, sizeof(slot_text), "State slot %d", state.slot);
-				const std::string labels[kFooter + 1] = {
-					d.label(kIconPlay, "Resume game"),
-					d.label(kIconSave, "Save state"),
-					d.label(kIconFolderOpen, "Load state"),
-					d.label(kIconControllers, "Controllers"),
-					d.label(kIconSettings, "Settings"),
-					d.label(kIconSlot, slot_text),
-					d.label(kIconCamera, "Screenshot"),
-					d.label(kIconRestart, "Restart game"),
-					d.label(kIconFullscreen, state.fullscreen ? "Windowed" : "Full screen"),
-					d.label(state.muted ? kIconVolumeOff : kIconVolumeUp, state.muted ? "Sound off" : "Sound on"),
-					d.label(kIconFastForward, state.fast_forward ? "Fast forward on" : "Fast forward off"),
-					state.launched_by_arcadia ? d.label(kIconBack, "Return to library")
-					                          : d.label(kIconLogout, "Quit Reality"),
-				};
-				const float tile = (full - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-				for (int i = 0; i <= kFooter; ++i)
-				{
-					if (i == kFooter)
-					{
-						ImGui::Spacing();
-						ImGui::Separator();
-					}
-					else if (i > 0 && i % 2 == 0)
-						ImGui::SameLine();
-					const bool focused = i == d.item;
-					if (focused)
-					{
-						ImGui::PushStyleColor(ImGuiCol_Button, kBlue);
-						ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kBlue);
-						ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
-					}
-					else if (i == kFooter)
-						ImGui::PushStyleColor(ImGuiCol_Text, kBlue);
-					ImGui::PushID(i);
-					if (ImGui::Button(labels[i].c_str(), ImVec2(i == 0 || i == kFooter ? full : tile, line * 2.0f)))
-						chosen = i;
-					if (ImGui::IsItemHovered() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f))
-						d.item = i;
-					ImGui::PopID();
-					if (focused)
-						ImGui::PopStyleColor(3);
-					else if (i == kFooter)
-						ImGui::PopStyleColor();
-				}
-				ImGui::Spacing();
-				ImGui::TextColored(kGrey, "%s", "A select   B close   Back + LB / RB quick save / load");
-			}
+				d.draw_files(line, full, card_height);
 		}
 		ImGui::End();
 		ImGui::PopStyleColor(7);
 		ImGui::PopStyleVar(6);
+		ImGui::PopFont();
+		if (d.pending_click == 2)
+			result = MenuAction::LoadState;
+		else if (d.pending_click == 1)
+			d.page_kind = Page::Main;
+		d.pending_click = 0;
 	}
 	ImGui::Render();
 	ImGui::SetCurrentContext(previous);
 
+	if (result != MenuAction::None)
+	{
+		d.page_kind = Page::Main;
+		return result;
+	}
 	if (close_requested && chosen < 0)
 	{
 		d.open = false;
@@ -1174,18 +1547,20 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 	{
 	case TileResume: return MenuAction::Resume;
 	case TileSave: return MenuAction::SaveState;
-	case TileLoad: return MenuAction::LoadState;
+	case TileLoad: d.open_files_page(Page::States, state.slot); return MenuAction::None;
 	case TileControllers: d.open_settings("Input-Reality"); return MenuAction::None;
 	case TileSettings: d.open_settings(nullptr); return MenuAction::None;
-	case TileSlot: return MenuAction::NextSlot;
 	case TileScreenshot: return MenuAction::Screenshot;
 	case TileRestart: return MenuAction::Restart;
-	case TileFullscreen: return MenuAction::Fullscreen;
-	case TileSound: return MenuAction::Sound;
-	case TileFastForward: return MenuAction::FastForward;
+	case TileManageSaves: d.open_files_page(Page::Saves, state.slot); return MenuAction::None;
 	case kFooter: return MenuAction::Quit;
 	default: return MenuAction::None;
 	}
+}
+
+int GameMenu::chosen_slot() const
+{
+	return impl->slot_chosen;
 }
 
 void GameMenu::draw(Vulkan::CommandBuffer &cmd, const Vulkan::ImageView *game, unsigned width, unsigned height)
@@ -1241,8 +1616,10 @@ void GameMenu::draw(Vulkan::CommandBuffer &cmd, const Vulkan::ImageView *game, u
 		const float x = (float(width) - w) * 0.5f, y = (float(height) - h) * 0.5f;
 		quad(*game, x, y, x + w, y + h, IM_COL32_WHITE);
 	}
-	if (d.open && d.font_image)
-		quad(d.font_image->get_view(), 0, 0, float(width), float(height), IM_COL32(0, 0, 0, 120));
+	// Coppermine leaves the game picture as it is behind the game menu; the busier
+	// Settings pages get a light veil so their text stays easy to read.
+	if (d.open && d.font_image && (d.settings || d.page_kind != Impl::Page::Main))
+		quad(d.font_image->get_view(), 0, 0, float(width), float(height), IM_COL32(0, 0, 0, 90));
 
 	if (data && data->TotalVtxCount > 0)
 	{

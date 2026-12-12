@@ -535,8 +535,9 @@ bool init_menu(Renderer &r)
 	std::wstring dir(exe);
 	dir = dir.substr(0, dir.find_last_of(L"\\/") + 1);
 	const std::string icons = utf8_path(dir + L"data\\fonts\\MaterialSymbolsOutlined_Filled-Regular.ttf");
+	const std::string menu_fonts = utf8_path(dir + L"data\\fonts\\");
 	r.menu = std::make_unique<Reality::GameMenu>();
-	r.menu_ready = r.menu->init(*r.active_device, text, icons);
+	r.menu_ready = r.menu->init(*r.active_device, text, icons, menu_fonts);
 	if (!r.menu_ready)
 		r.menu.reset();
 	r.menu_failed = !r.menu_ready;
@@ -857,6 +858,13 @@ void run_menu(Renderer &r)
 		state.fast_forward = r.fast_forward;
 		state.fullscreen = core_state(M64CORE_VIDEO_MODE) == M64VIDEO_FULLSCREEN;
 		state.launched_by_arcadia = arcadia;
+		// Coppermine's interface scale: the display's DPI over 96, at least 1.
+		if (SDL_Window *win = game_window())
+		{
+			float ddpi = 0.0f;
+			if (SDL_GetDisplayDPI(SDL_GetWindowDisplayIndex(win), &ddpi, nullptr, nullptr) == 0 && ddpi > 0.0f)
+				state.ui_scale = std::max(1.0f, ddpi / 96.0f);
+		}
 
 		const Uint64 now = SDL_GetPerformanceCounter();
 		const float dt = float(double(now - last) / double(SDL_GetPerformanceFrequency()));
@@ -912,7 +920,10 @@ void run_menu(Renderer &r)
 	switch (after)
 	{
 	case Reality::MenuAction::SaveState: CoreDoCommand(M64CMD_STATE_SAVE, 0, nullptr); break;
-	case Reality::MenuAction::LoadState: CoreDoCommand(M64CMD_STATE_LOAD, 0, nullptr); break;
+	case Reality::MenuAction::LoadState:
+		set_core_state(M64CORE_SAVESTATE_SLOT, r.menu->chosen_slot());
+		CoreDoCommand(M64CMD_STATE_LOAD, 0, nullptr);
+		break;
 	case Reality::MenuAction::Screenshot: CoreDoCommand(M64CMD_TAKE_NEXT_SCREENSHOT, 0, nullptr); break;
 	case Reality::MenuAction::Restart: CoreDoCommand(M64CMD_RESET, 0, nullptr); break;
 	case Reality::MenuAction::Quit: CoreDoCommand(M64CMD_STOP, 0, nullptr); break;

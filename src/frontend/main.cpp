@@ -29,6 +29,7 @@
 #include <png.h>
 
 #include <cstdarg>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -638,6 +639,43 @@ int main(int argc, char **argv)
 		// As Titan decides it: Arcadia passes both its folders and a game. The game menu
 		// then offers "Return to library" instead of "Quit Reality".
 		set_bool("Reality-Session", "LaunchedByArcadia", arcadia_config && !logs_dir.empty());
+
+		// Where this game's saves are, for the game menu's Load state and Manage saves.
+		// The core names save files after the game's database name, or (depending on
+		// SaveFilenameFormat) its header name, or a shortened name plus the MD5's start.
+		{
+			auto sanitize = [](std::string v) {
+				for (char &c : v)
+					if (std::strchr(":<>\"/\\|?*", c))
+						c = '_';
+				return v;
+			};
+			m64p_rom_header header = {};
+			std::string header_name;
+			if (CoreDoCommand(M64CMD_ROM_GET_HEADER, sizeof(header), &header) == M64ERR_SUCCESS)
+			{
+				header_name.assign(reinterpret_cast<const char *>(header.Name),
+				                   strnlen(reinterpret_cast<const char *>(header.Name), sizeof(header.Name)));
+				while (!header_name.empty() && std::isspace(static_cast<unsigned char>(header_name.back())))
+					header_name.pop_back();
+			}
+			const std::string good(settings.goodname);
+			const std::string md5(settings.MD5, strnlen(settings.MD5, 8));
+			std::string names = good + "|" + sanitize(header_name);
+			if (good.find("(unknown rom)") == std::string::npos)
+				names += "|" + sanitize(good.substr(0, 32) + "-" + md5);
+			else if (!header_name.empty())
+				names += "|" + sanitize(header_name + "-" + md5);
+			else
+				names += "|unknown-" + md5;
+			auto utf8 = [](const fs::path &p) {
+				const auto u = p.u8string();
+				return std::string(u.begin(), u.end());
+			};
+			set_string("Reality-Session", "SaveFolder", utf8(config_dir / "saves") + "/");
+			set_string("Reality-Session", "StateFolder", utf8(config_dir / "states") + "/");
+			set_string("Reality-Session", "SaveNames", names);
+		}
 	}
 
 	for (auto &p : plugins)

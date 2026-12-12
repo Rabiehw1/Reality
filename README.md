@@ -65,11 +65,17 @@ lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 
 ### Game menu
 
-The controller's **Guide** button, **Back + Start**, or **F2** opens the game menu over the
-paused game: the same Arcadia menu as Titan and Coppermine. It has Resume game, Save state,
-Load state, Controllers, Settings, State slot, Screenshot, Restart game, Full screen, Sound
-on/off, Fast forward and Return to library (or Quit Reality when started on its own). Move
-with the D-pad, left stick, arrow keys or mouse; A or Enter chooses, B, Guide or Esc closes it.
+The controller's **Guide** (Xbox) button, **Back + Start**, or **F2** opens the Arcadia game
+menu over the paused game. It is the same menu as Coppermine's, with the same tiles, order,
+fonts (Roboto Condensed and Font Awesome, shipped in `data/fonts`), sizes and colours:
+Resume game; Save state, Load state; Controllers, Settings; Change disc (greyed out: the N64
+has no discs), Screenshot; Restart game, Manage saves; and Return to library (Quit Reality
+when started on its own). Move with the D-pad, left stick, arrow keys or mouse; A or Enter
+chooses; B, Guide or Esc closes it.
+
+**Load state** lists the ten save-state slots with their dates; A loads one. **Manage
+saves** lists this game's cartridge save (EEPROM, SRAM or FlashRAM), Controller Pak and save
+states; A, then A again, deletes one.
 
 **Settings** shows every setting in the emulator, straight from Mupen64Plus's settings
 registry, grouped as Video, Audio, Controllers, Port 1-4 buttons, Emulation (the core),
