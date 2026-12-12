@@ -122,7 +122,9 @@ void write_dpc_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mas
         unprotect_framebuffers(&dp->fb);
         gfx.processRDPList();
         protect_framebuffers(&dp->fb);
-        signal_rcp_interrupt(dp->mi, MI_INTR_DP);
+        /* DPC_END queues commands. Only a completed SyncFull asserts MI DP. */
+        if (dp->mi->regs[MI_INTR_REG] & MI_INTR_DP)
+            signal_rcp_interrupt(dp->mi, MI_INTR_DP);
         break;
     }
 }
