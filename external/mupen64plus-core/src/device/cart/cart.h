@@ -32,14 +32,36 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 struct r4300_core;
 struct pi_controller;
 struct clock_backend_interface;
 struct storage_backend_interface;
 
+struct smartmedia_slot
+{
+    uint16_t seed;
+    uint8_t challenge_phase;
+    uint8_t unlocked;
+    uint8_t command;
+    uint8_t address_cycles;
+    FILE* file;
+    uint8_t* image;
+    uint8_t ecc_disabled;
+    uint8_t ecc_byte[2];
+    uint8_t ecc_bit[2];
+    uint16_t page;
+    uint32_t offset;
+    uint32_t image_size;
+    uint8_t failed;
+    uint16_t program_count;
+    uint8_t program_data[528];
+};
+
 struct cart
 {
+    struct smartmedia_slot smartmedia[2];
     struct af_rtc af_rtc;
     struct cart_rom cart_rom;
     struct eeprom eeprom;
@@ -68,6 +90,12 @@ void init_cart(struct cart* cart,
                void* sram_storage, const struct storage_backend_interface* isram_storage);
 
 void poweron_cart(struct cart* cart);
+
+int cart_has_smartmedia(void);
+void open_cart_smartmedia(struct cart* cart, const char* path);
+void close_cart_smartmedia(struct cart* cart);
+void read_cart_smartmedia(void* opaque, uint32_t address, uint32_t* value);
+void write_cart_smartmedia(void* opaque, uint32_t address, uint32_t value, uint32_t mask);
 
 void read_cart_dom2(void* opaque, uint32_t address, uint32_t* value);
 void write_cart_dom2(void* opaque, uint32_t address, uint32_t value, uint32_t mask);

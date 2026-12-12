@@ -65,7 +65,7 @@ extern const char * osal_get_user_datapath(void);
 extern const char * osal_get_user_cachepath(void);
 
 extern FILE * osal_file_open (const char *filename, const char *mode);
+extern FILE * osal_file_open_locked(const char *filename, const char *mode);
 extern gzFile osal_gzopen(const char *filename, const char *mode);
 
 #endif /* OSAL_FILES_H */
-

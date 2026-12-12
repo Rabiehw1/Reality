@@ -1927,6 +1927,14 @@ m64p_error main_run(void)
                 dd_rom_size,
                 &dd_disk, dd_idisk);
 
+    if (cart_has_smartmedia()) {
+        char* path = formatstr("%s%s.sm", get_savesrampath(), get_save_filename());
+        if (path != NULL) {
+            open_cart_smartmedia(&g_dev.cart, path);
+            free(path);
+        }
+    }
+
     // Attach rom to plugins
     failure_rval = M64ERR_PLUGIN_FAIL;
     if (!gfx.romOpen())
@@ -2003,6 +2011,7 @@ m64p_error main_run(void)
     close_file_storage(&fla);
     close_file_storage(&eep);
     close_file_storage(&mpk);
+    close_cart_smartmedia(&g_dev.cart);
     close_dd_disk(&dd_disk);
 
     /* reset pif */
@@ -2049,6 +2058,7 @@ on_gfx_open_failure:
     close_file_storage(&fla);
     close_file_storage(&eep);
     close_file_storage(&mpk);
+    close_cart_smartmedia(&g_dev.cart);
     close_dd_disk(&dd_disk);
 
     /* reset pif */
