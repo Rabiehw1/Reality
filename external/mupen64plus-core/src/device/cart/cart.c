@@ -341,8 +341,7 @@ void read_cart_smartmedia(void* opaque, uint32_t address, uint32_t* value)
         else if (reg == 2 || reg == 3)
             *value = 0xff;
     }
-    DebugMessage(M64MSG_VERBOSE, "SmartMedia slot %u register %u read %02x",
-        (unsigned)(slot - cart->smartmedia) + 1, reg, *value);
+
 }
 
 void write_cart_smartmedia(void* opaque, uint32_t address, uint32_t value, uint32_t mask)
@@ -354,6 +353,15 @@ void write_cart_smartmedia(void* opaque, uint32_t address, uint32_t value, uint3
         return;
 
     const uint8_t data = (uint8_t)value;
+    if (slot->image_size && reg == 1) {
+        static unsigned int logged_callsites = 64;
+        if (logged_callsites != 0) {
+            --logged_callsites;
+            const uint32_t pc = *r4300_pc(cart->cart_rom.r4300);
+            DebugMessage(M64MSG_INFO, "SmartMedia command callsite pc=%08x command=%02x",
+                pc, data);
+        }
+    }
     if (slot->unlocked == 3 && slot->image_size && reg == 1)
         smartmedia_command(slot, data);
     else if (slot->unlocked == 3 && slot->image_size && reg == 2)
