@@ -11,7 +11,7 @@ set(CORE_SOURCES
     backends/plugins_compat/input_plugin_compat.c
     backends/clock_ctime_plus_delta.c backends/dummy_video_capture.c backends/file_storage.c
     device/cart/cart.c device/cart/af_rtc.c device/cart/cart_rom.c device/cart/eeprom.c
-    device/cart/flashram.c device/cart/is_viewer.c device/cart/sram.c
+    device/cart/flashram.c device/cart/is_viewer.c device/cart/smartmedia.c device/cart/sram.c
     device/controllers/game_controller.c device/controllers/vru_controller.c
     device/controllers/paks/biopak.c device/controllers/paks/mempak.c
     device/controllers/paks/rumblepak.c device/controllers/paks/transferpak.c

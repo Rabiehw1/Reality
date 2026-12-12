@@ -157,7 +157,8 @@ void init_device(struct device* dev,
         { A(MM_DOM2_ADDR2, 0x1ffff), M64P_MEM_FLASHRAMSTAT, { &dev->cart, RW(cart_dom2)  } },
         { A(MM_IS_VIEWER, 0xfff), M64P_MEM_NOTHING, { &dev->is, RW(is_viewer) } },
         { A(MM_CART_ROM, min(rom_size-1, 0xfbfffff)), M64P_MEM_ROM, { &dev->cart.cart_rom, RW(cart_rom) } },
-        { A(MM_PIF_MEM, 0xffff), M64P_MEM_PIF, { &dev->pif, RW(pif_mem) } }
+        { A(MM_PIF_MEM, 0xffff), M64P_MEM_PIF, { &dev->pif, RW(pif_mem) } },
+        { A(0x0fe70000, 0xffff), M64P_MEM_NOTHING, { &dev->cart, RW(cart_smartmedia) } }
     };
 
     /* init and map DD if present */
@@ -178,7 +179,8 @@ void init_device(struct device* dev,
 #undef W
 #undef RW
 
-    init_memory(&dev->mem, mappings, ARRAY_SIZE(mappings), base, &dbg_handler);
+    /* Only Mario no Photopi maps SmartMedia registers in this PI domain. */
+    init_memory(&dev->mem, mappings, ARRAY_SIZE(mappings) - (cart_has_smartmedia() ? 0 : 1), base, &dbg_handler);
 
     init_rdram(&dev->rdram, mem_base_u32(base, MM_RDRAM_DRAM), dram_size, &dev->r4300);
 

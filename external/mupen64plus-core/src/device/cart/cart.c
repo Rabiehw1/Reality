@@ -136,6 +136,8 @@ void init_cart(struct cart* cart,
     init_sram(&cart->sram,
         sram_storage, isram_storage, r4300->rdram);
 
+    memset(cart->smartmedia, 0, sizeof(cart->smartmedia));
+
     if (ROM_SETTINGS.savetype == SAVETYPE_SRAM)
         cart->use_flashram = -1;
     else if (ROM_SETTINGS.savetype == SAVETYPE_FLASH_RAM)
@@ -144,11 +146,13 @@ void init_cart(struct cart* cart,
         cart->use_flashram = 0;
 }
 
+
 void poweron_cart(struct cart* cart)
 {
     poweron_af_rtc(&cart->af_rtc);
     poweron_cart_rom(&cart->cart_rom);
     poweron_flashram(&cart->flashram);
+    poweron_cart_smartmedia(cart);
 }
 
 void read_cart_dom2(void* opaque, uint32_t address, uint32_t* value)
@@ -240,4 +244,3 @@ unsigned int cart_dom3_dma_write(void* opaque, uint8_t* dram, uint32_t dram_addr
     struct cart* cart = (struct cart*)opaque;
     return cart_rom_dma_write(&cart->cart_rom, dram, dram_addr, cart_addr, length);
 }
-

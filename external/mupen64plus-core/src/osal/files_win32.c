@@ -24,6 +24,8 @@
  */
 
 #include <direct.h>
+#include <errno.h>
+#include <share.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -212,6 +214,18 @@ FILE * osal_file_open ( const char * filename, const char * mode )
     MultiByteToWideChar(CP_UTF8, 0, filename, -1, wstr_filename, PATH_MAX);
     MultiByteToWideChar(CP_UTF8, 0, mode, -1, wstr_mode, 64);
     return _wfopen (wstr_filename, wstr_mode);
+}
+
+FILE * osal_file_open_locked(const char *filename, const char *mode)
+{
+    wchar_t wfilename[PATH_MAX];
+    wchar_t wmode[64];
+    if (!MultiByteToWideChar(CP_UTF8, 0, filename, -1, wfilename, PATH_MAX)
+        || !MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 64)) {
+        errno = EINVAL;
+        return NULL;
+    }
+    return _wfsopen(wfilename, wmode, _SH_DENYWR);
 }
 
 gzFile osal_gzopen(const char *filename, const char *mode)
