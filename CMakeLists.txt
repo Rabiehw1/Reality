@@ -22,6 +22,14 @@ find_package(SDL2 REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(PNG REQUIRED)
 
+# Debug symbols (PDB files) for every module, published beside each release so a
+# crash or hang dump from a user's machine can be read. /FS lets several compiles
+# share one PDB; /OPT:REF and /OPT:ICF keep the release build as small as without.
+if(MSVC)
+    add_compile_options(/Zi /FS)
+    add_link_options(/DEBUG /OPT:REF /OPT:ICF)
+endif()
+
 include(cmake/core.cmake)
 include(cmake/rsp.cmake)
 include(cmake/video.cmake)

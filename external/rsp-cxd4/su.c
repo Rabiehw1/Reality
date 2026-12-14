@@ -55,6 +55,7 @@ pu32 CR[NUMBER_OF_CP0_REGISTERS];
 u8 conf[32];
 
 int MF_SP_STATUS_TIMEOUT;
+unsigned long DP_STATUS_polls;
 
 void SP_CP0_MF(unsigned int rt, unsigned int rd)
 {
@@ -71,6 +72,16 @@ void SP_CP0_MF(unsigned int rt, unsigned int rd)
     if (rd == 0x4) {
         MFC0_count[rt] += 1;
         GET_RCP_REG(SP_STATUS_REG) |= (MFC0_count[rt] >= MF_SP_STATUS_TIMEOUT);
+    }
+    /* Reality: a task that keeps polling DP_STATUS (libdragon waits for RDP
+     * status bits there) can otherwise spin forever while the CPU and RDP
+     * wait on it. After 100000 reads in one task, give way exactly as for
+     * SP_STATUS: halt here, and the core resumes the RSP at this PC later.
+     * Microcode never reads DP_STATUS that often unless it is stuck. */
+    if (rd == 0xB) {
+        DP_STATUS_polls += 1;
+        if (DP_STATUS_polls >= 100000)
+            GET_RCP_REG(SP_STATUS_REG) |= SP_STATUS_HALT;
     }
 #endif
     return;
@@ -103,8 +114,12 @@ static void MT_SP_STATUS(unsigned int rt)
     pu32 MI_INTR_REG;
     pu32 SP_STATUS_REG;
 
-    if (SR[rt] & 0xFE000040)
-        message("MTC0\nSP_STATUS"); /* bits we don't know what to do with */
+    /* Reality: bits 25-31 do not exist in SP_STATUS and the hardware ignores
+     * them. libdragon's RSPQ_CMD_WRITE_STATUS relies on that (it writes its
+     * whole command word), so only SET_SSTEP, which is not emulated, is worth
+     * a message. Upstream warned on 0xFE000040. */
+    if (SR[rt] & 0x00000040)
+        message("MTC0\nSP_STATUS"); /* single-step is not emulated */
     SP_STATUS_REG = GET_RSP_INFO(SP_STATUS_REG);
 
     *SP_STATUS_REG &= ~(!!(SR[rt] & 0x00000001) <<  0);

@@ -15,6 +15,7 @@
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
 
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -273,6 +274,21 @@ void (*g_render_callback)(int) = nullptr;
 int (*g_vi_hook)(unsigned vi) = nullptr;
 unsigned g_vi_count = 0;
 
+// For Reality's freeze detector, which reads these from another thread: a count
+// that moves on every VI and every game-menu frame, whether the menu is open, and
+// what the plugin is busy with right now (nullptr when it is not inside a call).
+std::atomic<unsigned> g_activity{0};
+std::atomic<bool> g_menu_open{false};
+std::atomic<const char *> g_busy{nullptr};
+std::atomic<unsigned> g_last_command{0xffffffffu};
+
+struct BusyScope
+{
+	const char *previous;
+	explicit BusyScope(const char *what) : previous(g_busy.exchange(what)) {}
+	~BusyScope() { g_busy.store(previous); }
+};
+
 void apply_quirks(RDP::CommandProcessor &p)
 {
 	RDP::Quirks quirks;
@@ -418,6 +434,7 @@ RDP::ScanoutOptions scanout_options()
 // Draw the scanned-out image into the window, letterboxed to 4:3.
 void present(Renderer &r, const Vulkan::ImageHandle &image)
 {
+	BusyScope busy("presenting the frame");
 	auto &wsi = *r.wsi;
 	if (!wsi.begin_frame())
 		return;
@@ -701,6 +718,7 @@ void run_menu(Renderer &r)
 	SDL_FlushEvents(SDL_KEYDOWN, SDL_CONTROLLERBUTTONUP);
 
 	r.menu->open();
+	g_menu_open.store(true);
 	const bool arcadia = launched_by_arcadia();
 	Reality::MenuAction after = Reality::MenuAction::None;
 	int stick_x = 0, stick_y = 0;     // last left-stick direction, for one move per push
@@ -898,6 +916,7 @@ void run_menu(Renderer &r)
 				SDL_StopTextInput();
 		}
 		present_menu(r);
+		g_activity.fetch_add(1);
 		if (!g_settings.vsync)
 			SDL_Delay(15);
 	}
@@ -916,6 +935,7 @@ void run_menu(Renderer &r)
 	}
 	SDL_FlushEvents(SDL_KEYDOWN, SDL_CONTROLLERBUTTONUP);
 	SDL_SetEventFilter(core_filter, core_filter_data);
+	g_menu_open.store(false);
 
 	switch (after)
 	{
@@ -1044,6 +1064,7 @@ EXPORT void CALL RomClosed(void)
 
 EXPORT void CALL ProcessRDPList(void)
 {
+	BusyScope busy("processing graphics commands");
 	if (!g_renderer || !g_renderer->processor)
 	{
 		*g_gfx.DPC_START_REG = *g_gfx.DPC_CURRENT_REG = *g_gfx.DPC_END_REG;
@@ -1076,12 +1097,16 @@ EXPORT void CALL ProcessRDPList(void)
 		const size_t len = size_t(command_length(id)) * 2;
 		if (pos + len > g_cmd_words.size())
 			break;
+		g_last_command.store(id);
 		if (id >= 8)
 			processor.enqueue_command(unsigned(len), &g_cmd_words[pos]);
 		if (id == 0x29) // SyncFull: the game waits for the frame; make RDRAM coherent first.
 		{
 			if (g_settings.synchronous_rdp)
+			{
+				BusyScope wait("waiting for the GPU to finish a frame (SyncFull)");
 				processor.wait_for_timeline(processor.signal_timeline());
+			}
 			*g_gfx.MI_INTR_REG |= MI_INTR_DP;
 			g_gfx.CheckInterrupts();
 		}
@@ -1109,6 +1134,7 @@ EXPORT void CALL UpdateScreen(void)
 			present(r, image);
 	}
 	const unsigned vi = g_vi_count++;
+	g_activity.fetch_add(1);
 	const bool want = g_vi_hook ? g_vi_hook(vi) != 0 : false;
 	if (!r.windowed && want)
 		processor.scanout_sync(r.last_frame, r.last_width, r.last_height, opts);
@@ -1118,6 +1144,37 @@ EXPORT void CALL UpdateScreen(void)
 }
 
 // Reality extension: per-VI hook for the front end (automated tests).
+// Reality's freeze detector: frames so far (VIs plus game-menu frames) and
+// whether the game menu is open.
+EXPORT void CALL RealityActivity(unsigned *frames, int *menu_open)
+{
+	if (frames)
+		*frames = g_activity.load();
+	if (menu_open)
+		*menu_open = g_menu_open.load() ? 1 : 0;
+}
+
+// Reality's freeze detector: what the graphics plugin is doing, and the RDP and
+// interrupt registers it can see. Registers only; safe while the emulator is stuck.
+EXPORT void CALL RealityVideoState(char *out, int size)
+{
+	if (!out || size <= 0)
+		return;
+	const char *busy = g_busy.load();
+	const unsigned last = g_last_command.load();
+	if (!g_gfx.MI_INTR_REG)
+	{
+		std::snprintf(out, size_t(size), "graphics plugin not started");
+		return;
+	}
+	std::snprintf(out, size_t(size),
+	              "%s; MI_INTR %02X, DPC_STATUS %08X, DPC_START %06X, DPC_CURRENT %06X, DPC_END %06X, "
+	              "last RDP command %02X, %u VIs",
+	              busy ? busy : "not inside the graphics plugin", *g_gfx.MI_INTR_REG & 0x3f, *g_gfx.DPC_STATUS_REG,
+	              *g_gfx.DPC_START_REG & 0xffffff, *g_gfx.DPC_CURRENT_REG & 0xffffff, *g_gfx.DPC_END_REG & 0xffffff,
+	              last == 0xffffffffu ? 0u : last, g_vi_count);
+}
+
 EXPORT void CALL RealitySetVIHook(int (*hook)(unsigned vi))
 {
 	g_vi_hook = hook;

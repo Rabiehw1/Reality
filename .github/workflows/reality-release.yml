@@ -154,6 +154,11 @@ jobs:
         7z a "..\reality-$env:VERSION-windows-x86_64.zip" .
         Pop-Location
 
+        # Debug symbols, as a separate download, for reading crash and hang dumps.
+        $pdbs = Get-ChildItem build\bin -Filter *.pdb
+        if (-not ($pdbs | Where-Object Name -eq "reality.pdb")) { throw "reality.pdb was not produced" }
+        7z a "reality-$env:VERSION-windows-x86_64-symbols.zip" $pdbs.FullName
+
     - name: Start-up test on Windows
       shell: pwsh
       run: |
@@ -167,7 +172,9 @@ jobs:
     - uses: actions/upload-artifact@v4
       with:
         name: reality-windows-x86_64
-        path: reality-${{ env.VERSION }}-windows-x86_64.zip
+        path: |
+          reality-${{ env.VERSION }}-windows-x86_64.zip
+          reality-${{ env.VERSION }}-windows-x86_64-symbols.zip
 
   publish:
     permissions:

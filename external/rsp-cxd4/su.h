@@ -157,6 +157,7 @@ int stage;
 
 #ifdef WAIT_FOR_CPU_HOST
 extern short MFC0_count[];
+extern unsigned long DP_STATUS_polls;
 /* Keep one C0 MF status read count for each scalar register. */
 #endif
 

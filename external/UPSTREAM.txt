@@ -2,3 +2,10 @@ mupen64plus-core eb403312affbf1e17ad3338367e9a998b2dc90a0
 mupen64plus-rsp-cxd4 2a4a30094fdb9f593157cfec978c6560212752fd
 parallel-rdp-standalone 388d70f5835b352d841d9d9e5a08c5de01470f41
 imgui: https://github.com/ocornut/imgui v1.91.5 (f401021d5a5d56fe2304056c391e78f81c8d4b8f) - core files only, unmodified; MIT
+
+Reality patches to rsp-cxd4 (external/rsp-cxd4):
+- su.c MT_SP_STATUS: warn only on SET_SSTEP (0x40), not on bits 25-31, which the
+  hardware ignores and libdragon's RSPQ_CMD_WRITE_STATUS writes on purpose.
+- su.c SP_CP0_MF: after 100000 DP_STATUS reads in one task, give way to the CPU
+  (set HALT; the core resumes at the same PC), as cxd4 does for SP_STATUS.
+- module.c: RealityRspState() export for Reality's freeze detector.

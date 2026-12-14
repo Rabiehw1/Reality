@@ -28,6 +28,8 @@
 #include <SDL.h>
 #include <png.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cctype>
 #include <cstdio>
@@ -42,6 +44,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "m64p_common.h"
@@ -51,6 +54,7 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#include <dbghelp.h>
 using LibHandle = HMODULE;
 static LibHandle open_lib(const std::filesystem::path &p) { return LoadLibraryW(p.wstring().c_str()); }
 static void *get_proc(LibHandle h, const char *n) { return reinterpret_cast<void *>(GetProcAddress(h, n)); }
@@ -91,6 +95,29 @@ void logf(const char *fmt, ...)
 	log_line("", buffer);
 }
 
+// A message repeated over and over (a plugin complaining every frame) is logged
+// three times, then counted, with a count line every 10 seconds and when another
+// message arrives, so the log stays readable and cheap to write.
+struct Repeats
+{
+	std::mutex lock;
+	std::string last, last_prefix;
+	unsigned seen = 0, hidden = 0;
+	std::chrono::steady_clock::time_point counted;
+} g_repeats;
+
+void flush_repeats_locked()
+{
+	if (g_repeats.hidden)
+	{
+		char text[96];
+		std::snprintf(text, sizeof(text), "(the message above repeated %u more times)", g_repeats.hidden);
+		log_line(g_repeats.last_prefix.c_str(), text);
+		g_repeats.hidden = 0;
+	}
+	g_repeats.counted = std::chrono::steady_clock::now();
+}
+
 void debug_callback(void *context, int level, const char *message)
 {
 	if (level >= M64MSG_VERBOSE && !g_verbose)
@@ -99,6 +126,25 @@ void debug_callback(void *context, int level, const char *message)
 	char prefix[48];
 	const char *kind = level == M64MSG_ERROR ? "error: " : level == M64MSG_WARNING ? "warning: " : "";
 	std::snprintf(prefix, sizeof(prefix), "[%s] %s", who, kind);
+
+	std::lock_guard lk(g_repeats.lock);
+	const std::string full = std::string(prefix) + message;
+	if (full == g_repeats.last)
+	{
+		if (++g_repeats.seen <= 3)
+			log_line(prefix, message);
+		else
+		{
+			g_repeats.hidden++;
+			if (std::chrono::steady_clock::now() - g_repeats.counted >= std::chrono::seconds(10))
+				flush_repeats_locked();
+		}
+		return;
+	}
+	flush_repeats_locked();
+	g_repeats.last = full;
+	g_repeats.last_prefix = std::string("[") + who + "] ";
+	g_repeats.seen = 1;
 	log_line(prefix, message);
 }
 
@@ -179,10 +225,36 @@ void fail(const char *state, const std::string &detail)
 	write(now());
 }
 
-void finish()
+bool g_hung = false;
+
+// The emulator stopped making progress. Arcadia keeps a "crashed" report with its
+// detail even if the process is then ended from outside.
+void hung(const std::string &detail)
 {
 	std::lock_guard lk(g_lock);
 	if (g_dir.empty() || g_state != "running")
+		return;
+	g_hung = true;
+	g_state = "crashed";
+	g_detail = detail;
+	write("");
+}
+
+void recovered()
+{
+	std::lock_guard lk(g_lock);
+	if (g_dir.empty() || !g_hung)
+		return;
+	g_hung = false;
+	g_state = "running";
+	g_detail.clear();
+	write("");
+}
+
+void finish()
+{
+	std::lock_guard lk(g_lock);
+	if (g_dir.empty() || (g_state != "running" && !g_hung))
 		return;
 	g_state = "exited";
 	write(now());
@@ -197,6 +269,7 @@ void set_game(const fs::path &game)
 }
 
 LPTOP_LEVEL_EXCEPTION_FILTER g_previous_filter = nullptr;
+fs::path g_hang_dump; // where the freeze detector saves a dump
 LONG WINAPI crash_filter(EXCEPTION_POINTERS *info)
 {
 	char buf[96];
@@ -225,6 +298,7 @@ fs::path start(const fs::path &dir)
 	g_dir = dir;
 	rotate("reality.log", "reality.prev.log");
 	rotate("last-session.json", "last-session.prev.json");
+	g_hang_dump = dir / "reality-hang.dmp";
 	g_started = now();
 	g_state = "running";
 	write("");
@@ -233,6 +307,95 @@ fs::path start(const fs::path &dir)
 	return dir / "reality.log";
 }
 } // namespace session
+
+// The freeze detector. Reality's emulation runs on one thread, which also runs the
+// window, so if anything there gets stuck the window stops responding and Windows
+// offers to close it, which leaves no crash dump and no reason in the log. This
+// thread watches the video plugin's frame count; if it stops for 10 seconds while
+// the game is not paused and the game menu is not open, it logs what the graphics
+// plugin and the RSP were doing, saves a dump of every thread, and marks the session.
+namespace watchdog
+{
+using ActivityFn = void (*)(unsigned *, int *);
+using StateFn = void (*)(char *, int);
+
+std::atomic<bool> g_stop{false};
+std::thread g_thread;
+constexpr auto kLimit = std::chrono::seconds(10);
+
+bool write_dump(const fs::path &file)
+{
+	HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (h == INVALID_HANDLE_VALUE)
+		return false;
+	const auto type = MINIDUMP_TYPE(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory |
+	                                MiniDumpWithUnloadedModules | MiniDumpWithProcessThreadData);
+	const BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), h, type, nullptr, nullptr, nullptr);
+	CloseHandle(h);
+	return ok != FALSE;
+}
+
+void run(ActivityFn activity, StateFn video_state, StateFn rsp_state, int (*paused)())
+{
+	using clock = std::chrono::steady_clock;
+	unsigned last_frames = 0;
+	auto last_progress = clock::now();
+	bool reported = false;
+	while (!g_stop.load())
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(250));
+		unsigned frames = 0;
+		int menu = 0;
+		activity(&frames, &menu);
+		const auto now = clock::now();
+		const bool moved = frames != last_frames;
+		if (moved || frames == 0 || menu || paused())
+		{
+			if (reported && moved)
+			{
+				const auto secs = std::chrono::duration_cast<std::chrono::seconds>(now - last_progress).count();
+				logf("Reality is responding again after %lld s", static_cast<long long>(secs));
+				session::recovered();
+				reported = false;
+			}
+			last_frames = frames;
+			last_progress = now;
+			continue;
+		}
+		if (reported || now - last_progress < kLimit)
+			continue;
+		reported = true;
+		char video[512] = "", rsp[256] = "";
+		if (video_state)
+			video_state(video, sizeof(video));
+		if (rsp_state)
+			rsp_state(rsp, sizeof(rsp));
+		logf("Reality has stopped responding: no new frame for 10 s, after %u frames", frames);
+		logf("  graphics: %s", video[0] ? video : "unknown");
+		logf("  RSP: %s", rsp[0] ? rsp : "unknown");
+		const bool dumped = !session::g_hang_dump.empty() && write_dump(session::g_hang_dump);
+		if (dumped)
+			logf("  saved a dump of every thread: %s", session::utf8(session::g_hang_dump).c_str());
+		session::hung("stopped responding: no new frame for 10 s. reality.log has the details" +
+		              std::string(dumped ? ", and reality-hang.dmp the threads." : "."));
+	}
+}
+
+void start(ActivityFn activity, StateFn video_state, StateFn rsp_state, int (*paused)())
+{
+	if (!activity || g_thread.joinable())
+		return;
+	g_stop.store(false);
+	g_thread = std::thread(run, activity, video_state, rsp_state, paused);
+}
+
+void stop()
+{
+	g_stop.store(true);
+	if (g_thread.joinable())
+		g_thread.join();
+}
+} // namespace watchdog
 
 fs::path exe_dir()
 {
@@ -706,9 +869,28 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// The freeze detector reads the video plugin's frame count and the plugins'
+	// register state; it is stopped before the plugins are shut down.
+	auto activity = (watchdog::ActivityFn)get_proc(plugins[0].handle, "RealityActivity");
+	if (!g_test.headless)
+		watchdog::start(activity, (watchdog::StateFn)get_proc(plugins[0].handle, "RealityVideoState"),
+		                (watchdog::StateFn)get_proc(plugins[3].handle, "RealityRspState"), [] {
+			                int state = 0;
+			                CoreDoCommand(M64CMD_CORE_STATE_QUERY, M64CORE_EMU_STATE, &state);
+			                return state == M64EMU_PAUSED ? 1 : 0;
+		                });
+
 	logf("running");
 	const m64p_error run = CoreDoCommand(M64CMD_EXECUTE, 0, nullptr);
-	logf("stopped (%d) after %u frames", int(run), g_frame);
+	watchdog::stop();
+	unsigned frames = g_frame;
+	if (activity)
+		activity(&frames, nullptr);
+	{
+		std::lock_guard lk(g_repeats.lock);
+		flush_repeats_locked();
+	}
+	logf("stopped (%d) after %u frames", int(run), frames);
 
 	for (auto &p : plugins)
 		CoreDetachPlugin(p.type);

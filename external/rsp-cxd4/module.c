@@ -469,6 +469,7 @@ EXPORT unsigned int CALL DoRspCycles(unsigned int cycles)
 #ifdef WAIT_FOR_CPU_HOST
     for (i = 0; i < NUMBER_OF_SCALAR_REGISTERS; i++)
         MFC0_count[i] = 0;
+    DP_STATUS_polls = 0;
 #endif
     run_task();
 
@@ -587,6 +588,27 @@ EXPORT void CALL InitiateRSP(RSP_INFO Rsp_Info, pu32 CycleCount)
     if (su_max_address > 0xFFFFFFul)
         su_max_address = 0xFFFFFFul; /* 16 MiB */
     return;
+}
+
+/* Reality: a one-line description of the RSP for the freeze detector, which
+ * calls it from another thread while the emulator is stuck. Registers only. */
+EXPORT void CALL RealityRspState(char* out, int size)
+{
+    if (out == NULL || size <= 0)
+        return;
+    if (GET_RSP_INFO(SP_STATUS_REG) == NULL) {
+        snprintf(out, (size_t)size, "RSP not started");
+        return;
+    }
+    snprintf(out, (size_t)size, "SP_PC %03X, SP_STATUS %08lX, DPC_STATUS %08lX, DP_STATUS reads this task %lu",
+        (unsigned)(*GET_RSP_INFO(SP_PC_REG) & 0xFFF), (unsigned long)*GET_RSP_INFO(SP_STATUS_REG),
+        (unsigned long)*GET_RSP_INFO(DPC_STATUS_REG),
+#ifdef WAIT_FOR_CPU_HOST
+        DP_STATUS_polls
+#else
+        0ul
+#endif
+        );
 }
 
 EXPORT void CALL RomClosed(void)
