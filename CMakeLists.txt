@@ -26,7 +26,7 @@ find_package(PNG REQUIRED)
 # crash or hang dump from a user's machine can be read. /FS lets several compiles
 # share one PDB; /OPT:REF and /OPT:ICF keep the release build as small as without.
 if(MSVC)
-    add_compile_options(/Zi /FS)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/Zi;/FS>")
     add_link_options(/DEBUG /OPT:REF /OPT:ICF)
 endif()
 
