@@ -42,6 +42,7 @@
 #include "game_menu.h"
 
 #include <SDL.h>
+#include <SDL_syswm.h>
 #include <SDL_vulkan.h>
 
 #include <windows.h>
@@ -190,6 +191,55 @@ void load_settings()
 	g_settings.synchronous_rdp = ConfigGetParamBool(g_config, "SynchronousRDP");
 }
 
+// For Reality's freeze detector, which reads these from another thread: a count
+// that moves on every VI and every game-menu frame, whether the menu is open, and
+// what the plugin is busy with right now (nullptr when it is not inside a call).
+std::atomic<unsigned> g_activity{0};
+std::atomic<bool> g_menu_open{false};
+std::atomic<const char *> g_busy{nullptr};
+std::atomic<unsigned> g_last_command{0xffffffffu};
+
+int core_state(m64p_core_param param);
+
+// The core's game window (it makes the one SDL window, for Vulkan).
+SDL_Window *game_window()
+{
+	if (SDL_Window *w = SDL_GetKeyboardFocus())
+		return w;
+	if (SDL_Window *w = SDL_GetMouseFocus())
+		return w;
+	// Not focused, for example minimized or behind another window.
+	for (Uint32 id = 1; id < 64; id++)
+		if (SDL_Window *w = SDL_GetWindowFromID(id))
+			if (SDL_GetWindowFlags(w) & SDL_WINDOW_VULKAN)
+				return w;
+	return nullptr;
+}
+
+// False while the game window has nothing to draw into: minimized, hidden, or no
+// area. Windows gives a minimized window's surface a size of 0 x 0, and asking for
+// a swapchain then waits for the window to come back. The window is run by this
+// same thread, so that wait used to last forever (Reality froze when minimized).
+bool window_can_present()
+{
+	SDL_Window *w = game_window();
+	if (!w)
+		return true;
+	if (SDL_GetWindowFlags(w) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))
+		return false;
+	SDL_SysWMinfo info;
+	SDL_VERSION(&info.version);
+	if (SDL_GetWindowWMInfo(w, &info) && info.subsystem == SDL_SYSWM_WINDOWS)
+	{
+		HWND hwnd = info.info.win.window;
+		RECT rc{};
+		if (IsIconic(hwnd) || !IsWindowVisible(hwnd) || !GetClientRect(hwnd, &rc) || rc.right <= rc.left ||
+		    rc.bottom <= rc.top)
+			return false;
+	}
+	return true;
+}
+
 // Window system glue: the core's video extension owns the SDL window and gives us a
 // Vulkan surface for it.
 class CoreWSIPlatform : public Vulkan::WSIPlatform
@@ -224,8 +274,24 @@ public:
 	uint32_t get_surface_width() override { return width; }
 	uint32_t get_surface_height() override { return height; }
 	bool alive(Vulkan::WSI &) override { return true; }
-	void poll_input() override {}
+	void poll_input() override { SDL_PumpEvents(); }
 	void poll_input_async(Granite::InputTrackerHandler *) override {}
+
+	// Granite calls this when the window has no area to draw into. Reality skips
+	// drawing while minimized, so this is a fallback: keep the window's messages
+	// flowing so it can be restored (or closed), and wait for it to have an area.
+	void block_until_wsi_forward_progress(Vulkan::WSI &) override
+	{
+		get_frame_timer().enter_idle();
+		while (!window_can_present() && core_state(M64CORE_EMU_STATE) != M64EMU_STOPPED)
+		{
+			SDL_PumpEvents();
+			g_activity.fetch_add(1); // waiting on the window, not frozen
+			SDL_Delay(10);
+		}
+		SDL_Delay(10);
+		get_frame_timer().leave_idle();
+	}
 
 	void set_size(unsigned w, unsigned h)
 	{
@@ -274,13 +340,6 @@ void (*g_render_callback)(int) = nullptr;
 int (*g_vi_hook)(unsigned vi) = nullptr;
 unsigned g_vi_count = 0;
 
-// For Reality's freeze detector, which reads these from another thread: a count
-// that moves on every VI and every game-menu frame, whether the menu is open, and
-// what the plugin is busy with right now (nullptr when it is not inside a call).
-std::atomic<unsigned> g_activity{0};
-std::atomic<bool> g_menu_open{false};
-std::atomic<const char *> g_busy{nullptr};
-std::atomic<unsigned> g_last_command{0xffffffffu};
 
 struct BusyScope
 {
@@ -435,6 +494,8 @@ RDP::ScanoutOptions scanout_options()
 void present(Renderer &r, const Vulkan::ImageHandle &image)
 {
 	BusyScope busy("presenting the frame");
+	if (!window_can_present())
+		return; // minimized: the game keeps running, nothing is drawn
 	auto &wsi = *r.wsi;
 	if (!wsi.begin_frame())
 		return;
@@ -482,6 +543,8 @@ void present(Renderer &r, const Vulkan::ImageHandle &image)
 // Draw the scanned-out image with the game menu over it.
 void present_menu(Renderer &r)
 {
+	if (!window_can_present())
+		return;
 	auto &wsi = *r.wsi;
 	if (!wsi.begin_frame())
 		return;
@@ -502,15 +565,6 @@ void present_menu(Renderer &r)
 	cmd->end_render_pass();
 	device.submit(cmd);
 	wsi.end_frame();
-}
-
-SDL_Window *game_window()
-{
-	if (SDL_Window *w = SDL_GetKeyboardFocus())
-		return w;
-	if (SDL_Window *w = SDL_GetMouseFocus())
-		return w;
-	return SDL_GetWindowFromID(1);
 }
 
 // The window's size in pixels, which the swapchain follows.
@@ -917,7 +971,7 @@ void run_menu(Renderer &r)
 		}
 		present_menu(r);
 		g_activity.fetch_add(1);
-		if (!g_settings.vsync)
+		if (!g_settings.vsync || !window_can_present()) // nothing paces the loop then
 			SDL_Delay(15);
 	}
 	if (text_input)
