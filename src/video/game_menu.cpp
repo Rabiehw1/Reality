@@ -1516,13 +1516,7 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 			ImGui::TextColored(kGrey, "%s", state.launched_by_arcadia ? "ARCADIA / REALITY" : "REALITY");
 			const float full = ImGui::GetContentRegionAvail().x;
 			if (d.settings)
-			{
-				const float top = ImGui::GetCursorPosY();
-				ImGui::PushTextWrapPos(0.0f);
-				ImGui::TextColored(kGrey, "%s", "N64 core: Mupen64Plus (GPL-2.0+)\nParaLLEl-RDP (MIT)  /  cxd4 (CC0)");
-				ImGui::PopTextWrapPos();
-				d.draw_settings(state, line, full, card_height - (ImGui::GetCursorPosY() - top));
-			}
+				d.draw_settings(state, line, full, card_height);
 			else
 				d.draw_files(line, full, card_height);
 		}
