@@ -162,11 +162,21 @@ jobs:
     - name: Start-up test on Windows
       shell: pwsh
       run: |
-        Set-Content -Path not-a-game.z64 -Value ([byte[]]::new(4096)) -AsByteStream
-        $process = Start-Process -FilePath .\package\reality.exe -ArgumentList @('--headless', '--frames', '10', '--config-dir', 'cfg', 'not-a-game.z64') -WindowStyle Hidden -Wait -PassThru
-        if ($process.ExitCode -ne 3) { throw "Expected invalid game exit code 3, got $($process.ExitCode)" }
-        Get-Content cfg\reality.log
-        if (-not (Select-String -Path cfg\reality.log -Pattern "not an N64 game" -Quiet)) { throw "the core did not start" }
+        $root = Join-Path $PWD 'José 日本 launch test'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        $game = Join-Path $root '試合 test.z64'
+        Set-Content -LiteralPath $game -Value ([byte[]]::new(4096)) -AsByteStream
+        foreach ($mode in 'direct','arcadia') {
+          $cfg = Join-Path $root $mode
+          $paths = if ($mode -eq 'direct') { "--config-dir `"$cfg`"" } else { "-config_path `"$cfg`" -logs_path `"$cfg`"" }
+          $process = Start-Process -FilePath .\package\reality.exe -ArgumentList "--headless --frames 10 $paths `"$game`"" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 3) { throw "Expected invalid game exit code 3, got $($process.ExitCode)" }
+          $log = Get-Content -LiteralPath (Join-Path $cfg 'reality.log') -Raw -Encoding utf8
+          if (!$log.Contains($game) -or !$log.Contains('not an N64 game')) { throw "Failed to read $game via $mode" }
+          foreach ($dir in 'states','saves','screenshots') {
+            if (!(Test-Path -LiteralPath (Join-Path $cfg $dir) -PathType Container)) { throw "Missing $dir" }
+          }
+        }
         exit 0
 
     - uses: actions/upload-artifact@v4

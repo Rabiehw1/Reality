@@ -511,7 +511,7 @@ unsigned parse_buttons(const std::string &s)
 
 bool write_png(const fs::path &path, const std::vector<uint8_t> &rgb_bottom_up, int w, int h)
 {
-	FILE *f = std::fopen(path.string().c_str(), "wb");
+	FILE *f = _wfopen(path.c_str(), L"wb");
 	if (!f)
 		return false;
 	png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
@@ -614,19 +614,20 @@ int main(int argc, char **argv)
 	int fullscreen = -1, upscale = 0;   // from the command line; otherwise the saved settings
 	for (int i = 1; i < argc; i++)
 	{
+		// SDL2main converts GetCommandLineW to UTF-8, including Arcadia launches.
 		const std::string a = argv[i];
 		auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
 		if (a == "--fullscreen") fullscreen = 1;
 		else if (a == "--windowed") fullscreen = 0;
 		else if (a == "--upscale") upscale = std::atoi(next().c_str());
-		else if (a == "--config-dir") config_dir = next();
+		else if (a == "--config-dir") config_dir = fs::u8path(next());
 		else if (a == "-config_path")
 		{
-			config_dir = next();
+			config_dir = fs::u8path(next());
 			arcadia_config = true;
 		}
-		else if (a == "-logs_path") logs_dir = next();
-		else if (a == "--log") log_path = next();
+		else if (a == "-logs_path") logs_dir = fs::u8path(next());
+		else if (a == "--log") log_path = fs::u8path(next());
 		else if (a == "--verbose") g_verbose = true;
 		else if (a == "--headless") g_test.headless = true;
 		else if (a == "--no-power-on") no_intro = true;
@@ -637,7 +638,7 @@ int main(int argc, char **argv)
 			launcher_cover = std::strtoull(next().c_str(), nullptr, 10);
 		}
 		else if (a == "--frames") g_test.frames = unsigned(std::atoi(next().c_str()));
-		else if (a == "--dump") g_test.dump_dir = next();
+		else if (a == "--dump") g_test.dump_dir = fs::u8path(next());
 		else if (a == "--dump-every") g_test.dump_every = std::max(1, std::atoi(next().c_str()));
 		else if (a == "--input")
 		{
@@ -669,7 +670,7 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		else
-			rom_path = a;
+			rom_path = fs::u8path(a);
 	}
 	std::error_code ec;
 	fs::create_directories(config_dir, ec);
@@ -700,7 +701,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	session::set_game(rom_path);
-	logf("game: %s", rom_path.string().c_str());
+	logf("game: %s", session::utf8(rom_path).c_str());
 
 	if (!g_test.headless && SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0)
 		logf("error: SDL: %s", SDL_GetError());
@@ -712,7 +713,7 @@ int main(int argc, char **argv)
 	LibHandle core = open_lib(lib("reality-core"));
 	if (!core)
 	{
-		logf("error: could not load %s", lib("reality-core").string().c_str());
+		logf("error: could not load %s", session::utf8(lib("reality-core")).c_str());
 		session::fail("failed", "could not load reality-core.dll");
 		return 2;
 	}
@@ -729,7 +730,7 @@ int main(int argc, char **argv)
 	// Data files (ROM database with per-game settings, cheats) ship next to the program.
 	const fs::path data_dir = dir / "data";
 	static const char kCore[] = "core";
-	if (CoreStartup(0x020106, config_dir.string().c_str(), data_dir.string().c_str(), const_cast<char *>(kCore),
+	if (CoreStartup(0x020106, session::utf8(config_dir).c_str(), session::utf8(data_dir).c_str(), const_cast<char *>(kCore),
 	                debug_callback, nullptr, nullptr) != M64ERR_SUCCESS)
 	{
 		logf("error: the emulation core did not start");
@@ -739,9 +740,9 @@ int main(int argc, char **argv)
 
 	// Keep the core's configured CPU mode and put saves under the config folder.
 	set_bool("Core", "OnScreenDisplay", false);
-	set_string("Core", "SaveStatePath", (config_dir / "states").string() + "/");
-	set_string("Core", "SaveSRAMPath", (config_dir / "saves").string() + "/");
-	set_string("Core", "ScreenshotPath", (config_dir / "screenshots").string() + "/");
+	set_string("Core", "SaveStatePath", session::utf8(config_dir / "states") + "/");
+	set_string("Core", "SaveSRAMPath", session::utf8(config_dir / "saves") + "/");
+	set_string("Core", "ScreenshotPath", session::utf8(config_dir / "screenshots") + "/");
 	fs::create_directories(config_dir / "states", ec);
 	fs::create_directories(config_dir / "saves", ec);
 	fs::create_directories(config_dir / "screenshots", ec);
@@ -766,7 +767,7 @@ int main(int argc, char **argv)
 		auto startup = p.handle ? (ptr_PluginStartup)get_proc(p.handle, "PluginStartup") : nullptr;
 		if (!startup || startup(core, const_cast<char *>(p.tag), debug_callback) != M64ERR_SUCCESS)
 		{
-			logf("error: could not load %s", lib(p.file).string().c_str());
+			logf("error: could not load %s", session::utf8(lib(p.file)).c_str());
 			session::fail("failed", std::string("could not load ") + p.file + ".dll");
 			return 2;
 		}
@@ -786,7 +787,7 @@ int main(int argc, char **argv)
 	std::vector<uint8_t> rom;
 	if (!read_file(rom_path, rom))
 	{
-		logf("error: could not read %s", rom_path.string().c_str());
+		logf("error: could not read %s", session::utf8(rom_path).c_str());
 		session::fail("failed", "could not read the game file");
 		return 3;
 	}
@@ -842,12 +843,8 @@ int main(int argc, char **argv)
 				names += "|" + sanitize(header_name + "-" + md5);
 			else
 				names += "|unknown-" + md5;
-			auto utf8 = [](const fs::path &p) {
-				const auto u = p.u8string();
-				return std::string(u.begin(), u.end());
-			};
-			set_string("Reality-Session", "SaveFolder", utf8(config_dir / "saves") + "/");
-			set_string("Reality-Session", "StateFolder", utf8(config_dir / "states") + "/");
+			set_string("Reality-Session", "SaveFolder", session::utf8(config_dir / "saves") + "/");
+			set_string("Reality-Session", "StateFolder", session::utf8(config_dir / "states") + "/");
 			set_string("Reality-Session", "SaveNames", names);
 		}
 	}

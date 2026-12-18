@@ -50,6 +50,9 @@
   static const char *datasearchpath[1] = { ".\\" };
 #endif
 
+/* A UTF-16 code unit needs up to three UTF-8 bytes. */
+#define UTF8_PATH_CAP (3 * MAX_PATH)
+
 /* local functions */
 static int search_dir_file(char *destpath, const char *path, const char *filename)
 {
@@ -60,6 +63,8 @@ static int search_dir_file(char *destpath, const char *path, const char *filenam
         return 1;
 
     /* build the full filepath */
+    if (strlen(path) + strlen(filename) + 2 > UTF8_PATH_CAP)
+        return 1;
     strcpy(destpath, path);
     /* if the path is empty, don't add \ between it and the file name */
     if (destpath[0] != '\0' && destpath[strlen(destpath)-1] != '\\')
@@ -67,7 +72,8 @@ static int search_dir_file(char *destpath, const char *path, const char *filenam
     strcat(destpath, filename);
 
     wchar_t w_destpath[PATH_MAX];
-    MultiByteToWideChar(CP_UTF8, 0, destpath, -1, w_destpath, PATH_MAX);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, destpath, -1, w_destpath, PATH_MAX))
+        return 2;
     /* test for a valid file */
     if (_wstat(w_destpath, &fileinfo) != 0)
         return 2;
@@ -87,7 +93,7 @@ int osal_mkdirp(const char *dirpath, int mode)
     struct _stat fileinfo;
 
     // Create a copy of the path, so we can modify it
-    if (MultiByteToWideChar(CP_UTF8, 0, dirpath, -1, mypath, MAX_PATH) == 0)
+    if (!dirpath || !*dirpath || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dirpath, -1, mypath, MAX_PATH) == 0)
         return 1;
     currpath = &mypath[0];
 
@@ -128,7 +134,7 @@ int osal_mkdirp(const char *dirpath, int mode)
 
 const char * osal_get_shared_filepath(const char *filename, const char *firstsearch, const char *secondsearch)
 {
-    static char retpath[_MAX_PATH];
+    static char retpath[UTF8_PATH_CAP];
     int i;
 
     /* if caller gave us any directories to search, then look there first */
@@ -152,46 +158,21 @@ const char * osal_get_shared_filepath(const char *filename, const char *firstsea
 
 const char * osal_get_user_configpath(void)
 {
-    static wchar_t chHomePath[MAX_PATH];
-    static char outString[MAX_PATH];
-    LPITEMIDLIST pidl;
-    LPMALLOC pMalloc;
-    struct _stat fileinfo;
-
-    // Get item ID list for the path of user's personal directory
-    SHGetSpecialFolderLocation(NULL, CSIDL_APPDATA, &pidl);
-    // get the path in a char string
-    SHGetPathFromIDListW(pidl, chHomePath);
-    // do a bunch of crap just to free some memory
-    SHGetMalloc(&pMalloc);
-    pMalloc->lpVtbl->Free(pMalloc, pidl);
-    pMalloc->lpVtbl->Release(pMalloc);
-
-    // tack on 'mupen64plus'
-    if (chHomePath[wcslen(chHomePath)-1] != L'\\')
-        wcscat(chHomePath, L"\\");
-    wcscat(chHomePath, L"Mupen64Plus");
-
-    // if this directory doesn't exist, then make it
-    if (_wstat(chHomePath, &fileinfo) == 0)
+    wchar_t home[MAX_PATH];
+    static char outString[UTF8_PATH_CAP];
+    const wchar_t suffix[] = L"\\Mupen64Plus\\";
+    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, home))
+        && wcslen(home) + sizeof(suffix)/sizeof(*suffix) <= MAX_PATH)
     {
-        wcscat(chHomePath, L"\\");
-        WideCharToMultiByte(CP_UTF8, 0, chHomePath, -1, outString, MAX_PATH, NULL, NULL);
-        return outString;
-    }
-    else
-    {
-        WideCharToMultiByte(CP_UTF8, 0, chHomePath, -1, outString, MAX_PATH, NULL, NULL);
-        osal_mkdirp(outString, 0);
-        if (_wstat(chHomePath, &fileinfo) == 0)
-        {
-            strcat(outString, "\\");
+        wcscat(home, suffix);
+        if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, home, -1,
+                                outString, UTF8_PATH_CAP, NULL, NULL)
+            && osal_mkdirp(outString, 0) == 0)
             return outString;
-        }
     }
 
     /* otherwise we are in trouble */
-    DebugMessage(M64MSG_ERROR, "Failed to open configuration directory '%ls'.", chHomePath);
+    DebugMessage(M64MSG_ERROR, "Failed to open configuration directory.");
     return NULL;
 }
 
@@ -211,8 +192,10 @@ FILE * osal_file_open ( const char * filename, const char * mode )
 {
     wchar_t wstr_filename[PATH_MAX];
     wchar_t wstr_mode[64];
-    MultiByteToWideChar(CP_UTF8, 0, filename, -1, wstr_filename, PATH_MAX);
-    MultiByteToWideChar(CP_UTF8, 0, mode, -1, wstr_mode, 64);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, wstr_filename, PATH_MAX))
+        return NULL;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, mode, -1, wstr_mode, 64))
+        return NULL;
     return _wfopen (wstr_filename, wstr_mode);
 }
 
@@ -220,8 +203,8 @@ FILE * osal_file_open_locked(const char *filename, const char *mode)
 {
     wchar_t wfilename[PATH_MAX];
     wchar_t wmode[64];
-    if (!MultiByteToWideChar(CP_UTF8, 0, filename, -1, wfilename, PATH_MAX)
-        || !MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 64)) {
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, wfilename, PATH_MAX)
+        || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, mode, -1, wmode, 64)) {
         errno = EINVAL;
         return NULL;
     }
@@ -231,6 +214,7 @@ FILE * osal_file_open_locked(const char *filename, const char *mode)
 gzFile osal_gzopen(const char *filename, const char *mode)
 {
     wchar_t wstr_filename[PATH_MAX];
-    MultiByteToWideChar(CP_UTF8, 0, filename, -1, wstr_filename, PATH_MAX);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, wstr_filename, PATH_MAX))
+        return NULL;
     return gzopen_w(wstr_filename, mode);
 }
