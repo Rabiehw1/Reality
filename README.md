@@ -42,7 +42,7 @@ Games: `.z64`, `.n64` and `.v64` files.
 
 Reality plays the four-second opening inside the same Vulkan window used by the game.
 The game boots behind the animation and waits at its first picture or sound.
-A fresh press of Start or Escape skips it. Release the buttons before playing. A standalone
+A fresh press of Start, A or Escape skips it. Release the buttons before playing. A standalone
 launch uses `data/branding/power-on.mp4`.
 Headless runs and ordinary scripted tests skip it automatically.
 

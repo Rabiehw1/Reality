@@ -162,6 +162,7 @@ struct Controls {
 		held = keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_F2];
 		for (auto &p : pads) {
 			skip |= SDL_GameControllerGetButton(p.get(), SDL_CONTROLLER_BUTTON_START) != 0;
+			skip |= SDL_GameControllerGetButton(p.get(), SDL_CONTROLLER_BUTTON_A) != 0;
 			for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i)
 				held |= SDL_GameControllerGetButton(p.get(), SDL_GameControllerButton(i)) != 0;
 		}
