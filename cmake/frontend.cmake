@@ -1,5 +1,7 @@
 # Reality front end: loads the core and plugins, runs a game, writes logs.
+enable_language(RC)
 add_executable(reality WIN32
+    ${CMAKE_SOURCE_DIR}/src/frontend/reality.rc
     ${CMAKE_SOURCE_DIR}/src/frontend/main.cpp)
 target_include_directories(reality PRIVATE ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src/api)
 target_compile_definitions(reality PRIVATE REALITY_VERSION="${REALITY_VERSION}" REALITY_COMMIT="${REALITY_COMMIT}")
