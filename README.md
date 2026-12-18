@@ -38,6 +38,18 @@ Games: `.z64`, `.n64` and `.v64` files.
 - `-logs_path` is where `reality.log` (the previous run kept as `reality.prev.log`) and
   `last-session.json` go; Arcadia shows the last session from it.
 
+### Power On
+
+Reality plays the four-second opening inside the same Vulkan window used by the game.
+The game boots behind the animation and waits at its first picture or sound.
+A fresh press of Start or Escape skips it. Release the buttons before playing. A standalone
+launch uses `data/branding/power-on.mp4`. Pass `--no-power-on` to bypass the opening.
+Headless runs and ordinary scripted tests skip it automatically.
+
+For launches with `-config_path`, the launcher owns the decision. Arcadia can disable
+the movie or explicitly hand playback to Reality. Older launchers play their own intro.
+The [shared startup library](shared/arcadia-startup/README.md) documents the protocol.
+
 ### Settings
 
 Everything is kept in `mupen64plus.cfg` in the config folder, so a change made in Arcadia

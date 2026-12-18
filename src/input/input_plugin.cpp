@@ -14,6 +14,7 @@
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
 
 #include <SDL.h>
+#include "../startup_gate.h"
 
 #include "voice_recognition.h"
 
@@ -292,7 +293,14 @@ void read_keyboard(BUTTONS &b)
 }
 } // namespace
 
+static StartupGate *boot = nullptr;
+
 extern "C" {
+
+EXPORT void CALL RealitySetStartupGate(StartupGate *gate)
+{
+	boot = gate;
+}
 
 EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *ctx, void (*debug)(void *, int, const char *))
 {
@@ -379,6 +387,7 @@ EXPORT void CALL InitiateControllers(CONTROL_INFO info)
 EXPORT void CALL GetKeys(int port, BUTTONS *keys)
 {
 	keys->Value = 0;
+	if (boot && boot->active) return;
 	if (port < 0 || port >= kPorts)
 		return;
 	// The game menu's Settings page bumps this when controller settings change.
@@ -436,6 +445,7 @@ EXPORT void CALL RomClosed(void)
 // The core sends Rumble Pak writes here: a pak write (0x03) to 0xC000 with the motor state.
 EXPORT void CALL ControllerCommand(int port, unsigned char *cmd)
 {
+	if (boot && boot->active) return;
 	if (port < 0 || port >= kPorts || !cmd || !g_pads[port] || cmd[2] != 0x03 || cmd[3] < 0xc0)
 		return;
 	const bool on = cmd[5] != 0;

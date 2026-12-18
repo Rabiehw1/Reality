@@ -5,6 +5,7 @@
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
 
 #include <SDL.h>
+#include "../startup_gate.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -61,8 +62,11 @@ void close_device()
 	}
 }
 
+bool pending_open = false;
+
 void open_device()
 {
+	pending_open = false;
 	close_device();
 	if (g_silent)
 		return;
@@ -99,7 +103,14 @@ unsigned vi_clock()
 }
 } // namespace
 
+static StartupGate *boot = nullptr;
+
 extern "C" {
+
+EXPORT void CALL RealitySetStartupGate(StartupGate *gate)
+{
+	boot = gate;
+}
 
 EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *ctx, void (*debug)(void *, int, const char *))
 {
@@ -151,7 +162,8 @@ EXPORT int CALL RomOpen(void)
 		g_silent = ConfigGetParamBool(section, "Silent");
 		g_muted = ConfigGetParamBool(section, "Mute");
 	}
-	open_device();
+	pending_open = boot && boot->active;
+	if (!pending_open) open_device();
 	return 1;
 }
 
@@ -168,7 +180,7 @@ EXPORT void CALL AiDacrateChanged(int system_type)
 	if (freq > 0 && freq != g_frequency)
 	{
 		g_frequency = freq;
-		open_device();
+		if (!boot || !boot->active) open_device();
 	}
 }
 
@@ -176,8 +188,20 @@ EXPORT void CALL AiLenChanged(void)
 {
 	const uint32_t length = *g_ai.AI_LEN_REG & 0x3fff8;
 	const uint32_t address = *g_ai.AI_DRAM_ADDR_REG & 0xfffff8;
-	if (!g_device || length == 0)
-		return;
+	if (!length || g_silent || address > 0x800000 - length) return;
+	// A title may play a sound before producing a picture. Finish the
+	// intro before submitting the very first audible buffer, without
+	// accumulating silent boot samples behind the movie.
+	if (boot && boot->active)
+	{
+		if (g_muted || g_volume == 0) return;
+		const auto *bytes = g_ai.RDRAM + address;
+		if (std::all_of(bytes, bytes + length, [](uint8_t b) { return b == 0; })) return;
+		boot->beforeSound();
+		if (boot->active) return;
+	}
+	if (pending_open) open_device();
+	if (!g_device) return;
 
 	// RDRAM holds 32-bit words in host order; each word is one stereo frame with the
 	// left sample in its upper half.
@@ -204,7 +228,7 @@ EXPORT void CALL ProcessAList(void) {}
 EXPORT void CALL SetSpeedFactor(int percent)
 {
 	g_speed = std::clamp(percent, 10, 300);
-	open_device();
+	if (!boot || !boot->active) open_device();
 }
 
 EXPORT void CALL VolumeUp(void) { g_volume = std::min(100, g_volume + 10); }

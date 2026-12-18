@@ -31,4 +31,5 @@ target_include_directories(reality-video PRIVATE
     ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/src)
 
 target_compile_definitions(reality-video PRIVATE VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(reality-video PRIVATE winmm SDL2::SDL2)
+add_subdirectory("${CMAKE_SOURCE_DIR}/shared/arcadia-startup" "${CMAKE_BINARY_DIR}/arcadia-startup")
+target_link_libraries(reality-video PRIVATE winmm SDL2::SDL2 Arcadia::Startup)

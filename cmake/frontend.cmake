@@ -12,4 +12,6 @@ add_custom_command(TARGET reality POST_BUILD
         ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/data/mupen64plus.ini
         ${CMAKE_SOURCE_DIR}/external/mupen64plus-core/data/mupencheat.txt
         $<TARGET_FILE_DIR:reality>/data/
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/data/arcadia-startup-v1 $<TARGET_FILE_DIR:reality>/data/
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/data/branding $<TARGET_FILE_DIR:reality>/data/branding
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/data/fonts $<TARGET_FILE_DIR:reality>/data/fonts)

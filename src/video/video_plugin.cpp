@@ -40,8 +40,10 @@
 #include "wsi.hpp"
 
 #include "game_menu.h"
+#include "arcadia_startup.h"
 
 #include <SDL.h>
+#include "../startup_gate.h"
 #include <SDL_syswm.h>
 #include <SDL_vulkan.h>
 
@@ -331,6 +333,10 @@ struct Renderer
 	unsigned last_height = 0;
 };
 std::unique_ptr<Renderer> g_renderer;
+std::filesystem::path startup_movie;
+uintptr_t launcher_cover = 0;
+int *startup_cancelled = nullptr;
+bool trace_first_game_frame = false;
 
 // RDP command list state. Commands can straddle two ProcessRDPList calls.
 std::vector<uint32_t> g_cmd_words;
@@ -491,7 +497,7 @@ RDP::ScanoutOptions scanout_options()
 }
 
 // Draw the scanned-out image into the window, letterboxed to 4:3.
-void present(Renderer &r, const Vulkan::ImageHandle &image)
+void present(Renderer &r, const Vulkan::ImageHandle &image, const uint8_t *movie = nullptr)
 {
 	BusyScope busy("presenting the frame");
 	if (!window_can_present())
@@ -516,26 +522,41 @@ void present(Renderer &r, const Vulkan::ImageHandle &image)
 	{
 		const unsigned iw = image->get_width();
 		const unsigned ih = image->get_height();
-		// Fit 4:3 inside the window.
-		unsigned w = bw, h = bw * 3 / 4;
+		// Preserve the movie's 16:9 aspect ratio. Gameplay remains 4:3.
+		const unsigned aspect_w = movie ? iw : 4;
+		const unsigned aspect_h = movie ? ih : 3;
+		unsigned w = bw, h = bw * aspect_h / aspect_w;
 		if (h > bh)
 		{
 			h = bh;
-			w = bh * 4 / 3;
+			w = bh * aspect_w / aspect_h;
 		}
 		const int x = int(bw - w) / 2;
 		const int y = int(bh - h) / 2;
 		cmd->barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT,
 		             VK_ACCESS_2_TRANSFER_WRITE_BIT);
-		cmd->image_barrier(*image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-		                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_2_BLIT_BIT,
-		                   VK_ACCESS_2_TRANSFER_READ_BIT);
+		if (movie)
+		{
+			// One texture for the whole movie. The previous blit must finish
+			// reading it before the next frame can replace its contents.
+			cmd->image_barrier(*image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			                   VK_PIPELINE_STAGE_2_BLIT_BIT, 0, VK_PIPELINE_STAGE_2_COPY_BIT,
+			                   VK_ACCESS_2_TRANSFER_WRITE_BIT);
+			std::memcpy(cmd->update_image(*image), movie, size_t(iw) * ih * 4);
+			cmd->image_barrier(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			                   VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+			                   VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+		}
+		else
+			cmd->image_barrier(*image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_2_BLIT_BIT,
+			                   VK_ACCESS_2_TRANSFER_READ_BIT);
 		cmd->blit_image(backbuffer, *image, {x, y, 0}, {int(w), int(h), 1}, {0, 0, 0}, {int(iw), int(ih), 1}, 0, 0);
 	}
 	cmd->image_barrier(backbuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-	                   VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+	                   VK_PIPELINE_STAGE_2_BLIT_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
 	                   VK_PIPELINE_STAGE_2_NONE, 0);
-	cmd->swapchain_touch_in_stages(VK_PIPELINE_STAGE_2_BLIT_BIT);
+	cmd->swapchain_touch_in_stages(VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_BLIT_BIT);
 	device.submit(cmd);
 	wsi.end_frame();
 }
@@ -577,6 +598,45 @@ void follow_window_size(Renderer &r)
 		if (pw > 0 && ph > 0)
 			r.platform->set_size(unsigned(pw), unsigned(ph));
 	}
+}
+
+void startup_trace(const char *event)
+{
+	log_message(M64MSG_INFO, "Power On %s tick=%llu window=%u", event,
+	            static_cast<unsigned long long>(GetTickCount64()), SDL_GetWindowID(game_window()));
+}
+
+struct StartupOutput
+{
+	Renderer &renderer;
+	Vulkan::ImageHandle texture;
+
+	static bool draw(void *ctx, const uint8_t *rgba, unsigned width, unsigned height)
+	{
+		auto &out = *static_cast<StartupOutput *>(ctx);
+		auto &r = out.renderer;
+		if (!window_can_present()) return true;
+		follow_window_size(r);
+		if (rgba && !out.texture)
+		{
+			auto info = Vulkan::ImageCreateInfo::immutable_2d_image(width, height, VK_FORMAT_R8G8B8A8_UNORM);
+			info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+			info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+			out.texture = r.active_device->create_image(info);
+			if (!out.texture) return false;
+		}
+		if (rgba) present(r, out.texture, rgba);
+		else present(r, {});
+		return true;
+	}
+};
+
+int startup_volume()
+{
+	m64p_handle audio = nullptr;
+	if (ConfigOpenSection("Audio-Reality", &audio) != M64ERR_SUCCESS) return 80;
+	if (ConfigGetParamBool(audio, "Mute") || ConfigGetParamBool(audio, "Silent")) return 0;
+	return ConfigGetParamInt(audio, "Volume");
 }
 
 std::string utf8_path(const std::wstring &w)
@@ -1019,9 +1079,120 @@ unsigned command_length(unsigned id)
 constexpr uint32_t DP_STATUS_XBUS_DMEM_DMA = 0x001;
 constexpr uint32_t DP_STATUS_FREEZE = 0x002;
 constexpr uint32_t MI_INTR_DP = 0x20;
+StartupGate *boot = nullptr;
+struct Opening
+{
+	StartupOutput output;
+	arcadia::startup::Host host;
+	std::unique_ptr<arcadia::startup::Player> player;
+	SDL_EventFilter filter = nullptr;
+	void *data = nullptr;
+	bool suspended = false;
+	Vulkan::BufferHandle readback;
+
+	// Some games enable the VI well before drawing anything. Only probe
+	// during the opening, at the actual scanout resolution, so even a
+	// small logo stops the CPU. Ignore alpha and the two low dither bits.
+	bool visible(const Vulkan::Image &image)
+	{
+		const unsigned w = image.get_width(), h = image.get_height();
+		if (image.get_format() != VK_FORMAT_R8G8B8A8_UNORM) return true;
+		auto &device = *output.renderer.active_device;
+		const size_t count = size_t(w) * h;
+		Vulkan::BufferCreateInfo info = {};
+		info.size = count * sizeof(uint32_t);
+		info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		info.domain = Vulkan::BufferDomain::CachedHost;
+		if (!readback || readback->get_create_info().size < info.size)
+			readback = device.create_buffer(info);
+		if (!readback) return true;
+		auto cmd = device.request_command_buffer();
+		cmd->image_barrier(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+		                   VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+		cmd->copy_image_to_buffer(*readback, image, 0, {}, {w, h, 1}, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1});
+		cmd->image_barrier(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		                   VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+		                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT);
+		cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+		             VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+		Vulkan::Fence fence;
+		device.submit(cmd, &fence);
+		fence->wait();
+		auto pixels = static_cast<const uint32_t *>(device.map_host_buffer(*readback, Vulkan::MEMORY_ACCESS_READ_BIT));
+		if (!pixels) return true;
+		const bool found = std::any_of(pixels, pixels + count, [](uint32_t p) { return (p & 0xfcfcfc) != 0; });
+		device.unmap_host_buffer(*readback, Vulkan::MEMORY_ACCESS_READ_BIT);
+		return found;
+	}
+
+	Opening(Renderer &r, std::unique_ptr<arcadia::startup::Player> movie)
+	    : output{r, {}}, host{&output, StartupOutput::draw, startup_trace, startup_volume(), launcher_cover},
+	      player(std::move(movie)) {}
+
+	// The core installs its hotkeys after RomOpen. Only the player should
+	// see skip/quit events until the buttons are released.
+	void suspend_hotkeys()
+	{
+		if (suspended) return;
+		SDL_GetEventFilter(&filter, &data);
+		SDL_SetEventFilter(nullptr, nullptr);
+		suspended = true;
+	}
+
+	~Opening()
+	{
+		if (suspended) SDL_SetEventFilter(filter, data);
+	}
+};
+std::unique_ptr<Opening> opening;
+std::atomic<bool> playing_intro{false};
+
+void end_opening()
+{
+	opening.reset();
+	if (boot) *boot = {};
+	playing_intro.store(false);
+}
+
+bool advance_opening(bool wait, bool running)
+{
+	using arcadia::startup::Result;
+	if (running) opening->suspend_hotkeys();
+	Result result = Result::Unavailable;
+	try
+	{
+		auto &o = *opening;
+		result = wait ? o.player->play(o.host) : o.player->pump(o.host);
+	}
+	catch (...) { log_message(M64MSG_WARNING, "Power On presentation failed"); }
+	if (result == Result::Playing) return true;
+	end_opening();
+	if (result == Result::Quit)
+	{
+		if (startup_cancelled) *startup_cancelled = 1;
+		if (running && CoreDoCommand) CoreDoCommand(M64CMD_STOP, 0, nullptr);
+		return false;
+	}
+	if (result == Result::Unavailable) startup_trace("unavailable");
+	startup_trace("game-ready");
+	trace_first_game_frame = true;
+	return true;
+}
+
+void before_sound()
+{
+	startup_trace("sound-ready");
+	advance_opening(true, true);
+}
 } // namespace
 
 extern "C" {
+
+EXPORT void CALL RealitySetStartupGate(StartupGate *gate)
+{
+	boot = gate;
+}
 
 EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *context, void (*debug_callback)(void *, int, const char *))
 {
@@ -1077,10 +1248,24 @@ EXPORT int CALL InitiateGFX(GFX_INFO info)
 	return 1;
 }
 
+EXPORT void CALL RealitySetPowerOn(const wchar_t *movie, uintptr_t cover, int *cancelled)
+{
+	startup_movie = movie;
+	launcher_cover = cover;
+	startup_cancelled = cancelled;
+}
+
 EXPORT int CALL RomOpen(void)
 {
 	VulkanStartupLog startup_log;
 	load_settings();
+	std::unique_ptr<arcadia::startup::Player> intro;
+	if (!g_settings.headless && !startup_movie.empty())
+	{
+		try { intro = std::make_unique<arcadia::startup::Player>(startup_movie); }
+		catch (...) { log_message(M64MSG_WARNING, "Power On decoder unavailable"); }
+		startup_movie.clear();
+	}
 	g_renderer = std::make_unique<Renderer>();
 	auto &r = *g_renderer;
 	const bool ok = g_settings.headless ? init_headless(r) : init_windowed(r);
@@ -1088,6 +1273,23 @@ EXPORT int CALL RomOpen(void)
 	{
 		g_renderer.reset();
 		return 0;
+	}
+	trace_first_game_frame = false;
+	if (intro)
+	{
+		opening = std::make_unique<Opening>(r, std::move(intro));
+		playing_intro.store(true);
+		if (!advance_opening(!boot, false))
+		{
+			g_renderer.reset();
+			VidExt_Quit();
+			return 0;
+		}
+		if (opening && boot)
+		{
+			*boot = {true, before_sound};
+			startup_trace("boot-start");
+		}
 	}
 	g_cmd_words.clear();
 	log_message(M64MSG_INFO, "ParaLLEl-RDP ready on %s (%s, %dx internal resolution)",
@@ -1098,6 +1300,7 @@ EXPORT int CALL RomOpen(void)
 
 EXPORT void CALL RomClosed(void)
 {
+	end_opening();
 	if (g_renderer)
 	{
 		if (g_renderer->processor)
@@ -1180,12 +1383,30 @@ EXPORT void CALL UpdateScreen(void)
 	if (r.windowed)
 	{
 		auto image = processor.scanout(opts);
-		if (image)
+		// Keep the first visible scanout alive while the movie finishes. Staying
+		// on this thread also holds the CPU and preserves the opening.
+		if (opening)
+		{
+			const bool ready = image && opening->visible(*image);
+			if (ready) startup_trace("frame-ready");
+			if (!advance_opening(ready, true)) image.reset();
+		}
+		if (image && !opening)
+		{
+			if (trace_first_game_frame)
+			{
+				startup_trace("game-frame");
+				trace_first_game_frame = false;
+			}
 			r.shown = image;
-		if (menu_requested())
-			run_menu(r);
-		else if (!r.fast_forward || (r.skipped++ % 4) == 0) // fast forward shows every 4th frame
-			present(r, image);
+		}
+		if (!opening && !(startup_cancelled && *startup_cancelled))
+		{
+			if (menu_requested())
+				run_menu(r);
+			else if (!r.fast_forward || (r.skipped++ % 4) == 0)
+				present(r, image);
+		}
 	}
 	const unsigned vi = g_vi_count++;
 	g_activity.fetch_add(1);
@@ -1205,7 +1426,7 @@ EXPORT void CALL RealityActivity(unsigned *frames, int *menu_open)
 	if (frames)
 		*frames = g_activity.load();
 	if (menu_open)
-		*menu_open = g_menu_open.load() ? 1 : 0;
+		*menu_open = (g_menu_open.load() || playing_intro.load()) ? 1 : 0;
 }
 
 // Reality's freeze detector: what the graphics plugin is doing, and the RDP and

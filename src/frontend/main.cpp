@@ -3,6 +3,7 @@
 //   reality [options] <game.z64|.n64|.v64|.zip>
 //
 // Options:
+//   --no-power-on          skip the standalone opening
 //   --fullscreen / --windowed   override the saved full-screen setting for this run
 //   --upscale N             internal resolution 1, 2, 4 or 8 for this run
 // Settings are kept in <config>/mupen64plus.cfg: [Video-Reality], [Audio-Reality],
@@ -26,6 +27,7 @@
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
 
 #include <SDL.h>
+#include "../startup_gate.h"
 #include <png.h>
 
 #include <atomic>
@@ -606,7 +608,9 @@ int main(int argc, char **argv)
 		freopen_s(&console, "CONOUT$", "w", stderr);
 	}
 	fs::path rom_path, config_dir = default_config_dir(), log_path, logs_dir;
-	bool arcadia_config = false;
+	bool arcadia_config = false, no_intro = false;
+	fs::path startup_movie;
+	uintptr_t launcher_cover = 0;
 	int fullscreen = -1, upscale = 0;   // from the command line; otherwise the saved settings
 	for (int i = 1; i < argc; i++)
 	{
@@ -625,6 +629,13 @@ int main(int argc, char **argv)
 		else if (a == "--log") log_path = next();
 		else if (a == "--verbose") g_verbose = true;
 		else if (a == "--headless") g_test.headless = true;
+		else if (a == "--no-power-on") no_intro = true;
+		else if (a == "--arcadia-startup-v1")
+		{
+			if (i + 2 >= argc) return 1;
+			startup_movie = fs::u8path(next());
+			launcher_cover = std::strtoull(next().c_str(), nullptr, 10);
+		}
 		else if (a == "--frames") g_test.frames = unsigned(std::atoi(next().c_str()));
 		else if (a == "--dump") g_test.dump_dir = next();
 		else if (a == "--dump-every") g_test.dump_every = std::max(1, std::atoi(next().c_str()));
@@ -869,6 +880,37 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// Older launchers already played the movie. Only a v1 request transfers
+	// ownership. Standalone interactive launches use the packaged copy.
+	int intro_cancelled = 0;
+	StartupGate gate;
+	if (!g_test.headless && !no_intro)
+	{
+		const fs::path bundled = data_dir / "branding" / "power-on.mp4";
+		if (!arcadia_config && startup_movie.empty() && !g_test.frames && g_test.dump_dir.empty() && g_test.presses.empty())
+			startup_movie = bundled;
+		if (!startup_movie.empty())
+		{
+			if (!fs::is_regular_file(startup_movie, ec)) startup_movie = bundled;
+			using StartFn = void (*)(const wchar_t *, uintptr_t, int *);
+			if (auto setup = (StartFn)get_proc(plugins[0].handle, "RealitySetPowerOn"))
+			{
+				// A mixed or older installation must play serially if any plugin
+				// cannot hold its output during boot.
+				auto video = (SetStartupGate)get_proc(plugins[0].handle, "RealitySetStartupGate");
+				auto audio = (SetStartupGate)get_proc(plugins[1].handle, "RealitySetStartupGate");
+				auto input = (SetStartupGate)get_proc(plugins[2].handle, "RealitySetStartupGate");
+				if (video && audio && input)
+				{
+					video(&gate);
+					audio(&gate);
+					input(&gate);
+				}
+				setup(startup_movie.c_str(), launcher_cover, &intro_cancelled);
+			}
+		}
+	}
+
 	// The freeze detector reads the video plugin's frame count and the plugins'
 	// register state; it is stopped before the plugins are shut down.
 	auto activity = (watchdog::ActivityFn)get_proc(plugins[0].handle, "RealityActivity");
@@ -881,7 +923,8 @@ int main(int argc, char **argv)
 		                });
 
 	logf("running");
-	const m64p_error run = CoreDoCommand(M64CMD_EXECUTE, 0, nullptr);
+	m64p_error run = CoreDoCommand(M64CMD_EXECUTE, 0, nullptr);
+	if (intro_cancelled) run = M64ERR_SUCCESS;
 	watchdog::stop();
 	unsigned frames = g_frame;
 	if (activity)
