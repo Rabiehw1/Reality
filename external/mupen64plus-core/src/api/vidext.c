@@ -328,7 +328,7 @@ EXPORT m64p_error CALL VidExt_SetVideoMode(int Width, int Height, int BitsPerPix
     }
     else if (ScreenMode == M64VIDEO_FULLSCREEN)
     {
-        windowFlags |= SDL_WINDOW_FULLSCREEN;
+        windowFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     }
     else
     {
@@ -380,9 +380,15 @@ EXPORT m64p_error CALL VidExt_SetVideoMode(int Width, int Height, int BitsPerPix
         }
     }
 
-    /* resize window if needed */
+    /* Width and Height describe the windowed client. Keep that size for
+     * restore, and never switch the monitor mode on fullscreen startup. */
     SDL_GetWindowSize(l_pWindow, &windowWidth, &windowHeight);
-    if (windowWidth != Width || windowHeight != Height)
+    if (ScreenMode == M64VIDEO_FULLSCREEN)
+    {
+        Width = windowWidth;
+        Height = windowHeight;
+    }
+    else if (windowWidth != Width || windowHeight != Height)
     {
         SDL_SetWindowSize(l_pWindow, Width, Height);
     }
@@ -512,7 +518,7 @@ EXPORT m64p_error CALL VidExt_ToggleFullScreen(void)
     /* set correct flags */
     if (!(SDL_GetWindowFlags(l_pWindow) & SDL_WINDOW_FULLSCREEN))
     {
-        windowFlags |= SDL_WINDOW_FULLSCREEN;
+        windowFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     }
 
     if (SDL_SetWindowFullscreen(l_pWindow, windowFlags) == 0)
