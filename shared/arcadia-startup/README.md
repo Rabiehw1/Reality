@@ -26,8 +26,8 @@ defining `SDL2::SDL2`, then link the host to `Arcadia::Startup`.
 ## Version 1 handoff
 
 The package advertises support with `data/arcadia-startup-v1`. Arcadia checks
-the selected installation each launch. For participating games with the intro
-enabled, it passes `--arcadia-startup-v1 <movie-path> <cover-hwnd>`. The handle is
+the selected installation each launch. For every game launch on a supported
+installation, it passes `--arcadia-startup-v1 <movie-path> <cover-hwnd>`. The handle is
 a decimal integer, or 0 without a cover. The host only observes visibility and
 bounds the wait. Arcadia keeps the screen covered until the child window is
 stable. Older installations use the launcher player. Launchers that pass only

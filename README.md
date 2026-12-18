@@ -43,11 +43,11 @@ Games: `.z64`, `.n64` and `.v64` files.
 Reality plays the four-second opening inside the same Vulkan window used by the game.
 The game boots behind the animation and waits at its first picture or sound.
 A fresh press of Start or Escape skips it. Release the buttons before playing. A standalone
-launch uses `data/branding/power-on.mp4`. Pass `--no-power-on` to bypass the opening.
+launch uses `data/branding/power-on.mp4`.
 Headless runs and ordinary scripted tests skip it automatically.
 
-For launches with `-config_path`, the launcher owns the decision. Arcadia can disable
-the movie or explicitly hand playback to Reality. Older launchers play their own intro.
+Arcadia automatically requests Power On and the five-second Reality video for each game.
+Older launchers that pass only `-config_path` play their own intro.
 The [shared startup library](shared/arcadia-startup/README.md) documents the protocol.
 
 ### Settings

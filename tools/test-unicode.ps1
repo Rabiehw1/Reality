@@ -25,7 +25,7 @@ foreach ($mode in 'direct','arcadia') {
         Write-Host 'Press F7 to load the previous state. Confirm it resumes and quit.'
         @('-config_path', $cfg, '-logs_path', $logs)
     }
-    foreach ($arg in ($options + @('--windowed','--no-power-on',$rom))) {
+    foreach ($arg in ($options + @('--windowed',$rom))) {
         $start.ArgumentList.Add($arg)
     }
     $process = [Diagnostics.Process]::Start($start)

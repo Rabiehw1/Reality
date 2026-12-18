@@ -3,7 +3,6 @@
 //   reality [options] <game.z64|.n64|.v64|.zip>
 //
 // Options:
-//   --no-power-on          skip the standalone opening
 //   --fullscreen / --windowed   override the saved full-screen setting for this run
 //   --upscale N             internal resolution 1, 2, 4 or 8 for this run
 // Settings are kept in <config>/reality.cfg: [Video-Reality], [Audio-Reality],
@@ -608,7 +607,7 @@ int main(int argc, char **argv)
 		freopen_s(&console, "CONOUT$", "w", stderr);
 	}
 	fs::path rom_path, config_dir = default_config_dir(), log_path, logs_dir;
-	bool arcadia_config = false, no_intro = false;
+	bool arcadia_config = false;
 	fs::path startup_movie;
 	uintptr_t launcher_cover = 0;
 	int fullscreen = -1, upscale = 0;   // from the command line; otherwise the saved settings
@@ -630,7 +629,6 @@ int main(int argc, char **argv)
 		else if (a == "--log") log_path = fs::u8path(next());
 		else if (a == "--verbose") g_verbose = true;
 		else if (a == "--headless") g_test.headless = true;
-		else if (a == "--no-power-on") no_intro = true;
 		else if (a == "--arcadia-startup-v1")
 		{
 			if (i + 2 >= argc) return 1;
@@ -881,7 +879,7 @@ int main(int argc, char **argv)
 	// ownership. Standalone interactive launches use the packaged copy.
 	int intro_cancelled = 0;
 	StartupGate gate;
-	if (!g_test.headless && !no_intro)
+	if (!g_test.headless)
 	{
 		const fs::path bundled = data_dir / "branding" / "power-on.mp4";
 		if (!arcadia_config && startup_movie.empty() && !g_test.frames && g_test.dump_dir.empty() && g_test.presses.empty())
