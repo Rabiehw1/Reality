@@ -6,7 +6,7 @@
 //   --no-power-on          skip the standalone opening
 //   --fullscreen / --windowed   override the saved full-screen setting for this run
 //   --upscale N             internal resolution 1, 2, 4 or 8 for this run
-// Settings are kept in <config>/mupen64plus.cfg: [Video-Reality], [Audio-Reality],
+// Settings are kept in <config>/reality.cfg: [Video-Reality], [Audio-Reality],
 // [Input-Reality] (ports and paks) and [Input-Reality-Port1..4] (buttons).
 //   --config-dir DIR        settings, saves and screenshots (default: %APPDATA%\Reality)
 //   --log FILE              also write the log to FILE
@@ -773,7 +773,7 @@ int main(int argc, char **argv)
 		}
 	}
 
-	// Settings live in mupen64plus.cfg (Arcadia edits it); the command line only
+	// Settings live in reality.cfg (Arcadia edits it); the command line only
 	// overrides them for this run, and test runs never save.
 	if (!g_test.headless)
 		ConfigSaveFile();

@@ -1,3 +1,4 @@
+/* Reality, 2026-12-18: use Reality settings paths. */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  *   Mupen64plus-core - api/config.c                                       *
  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
@@ -40,7 +41,7 @@
 #include "osal/preproc.h"
 
 /* local types */
-#define MUPEN64PLUS_CFG_NAME "mupen64plus.cfg"
+#define MUPEN64PLUS_CFG_NAME "reality.cfg"
 
 #define SECTION_MAGIC 0xDBDC0580
 
@@ -405,8 +406,8 @@ static m64p_error write_configlist_file(void)
     free(filepath);
 
     /* write out header */
-    fprintf(fPtr, "# Mupen64Plus Configuration File\n");
-    fprintf(fPtr, "# This file is automatically read and written by the Mupen64Plus Core library\n");
+    fprintf(fPtr, "# Reality Configuration File\n");
+    fprintf(fPtr, "# This file is automatically read and written by the Reality core\n");
 
     /* write out all of the config parameters from the Saved list */
     curr_section = l_ConfigListSaved;

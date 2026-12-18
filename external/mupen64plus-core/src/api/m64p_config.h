@@ -1,3 +1,4 @@
+/* Reality, 2026-12-18: use Reality settings paths. */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  *   Mupen64plus-core - m64p_config.h                                      *
  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
@@ -213,7 +214,7 @@ EXPORT const char * CALL ConfigGetSharedDataFilepath(const char *);
  *
  * This function may be used by the plugins or front-end to get a path to the
  * directory for storing user-specific configuration files. This will be the
- * directory where "mupen64plus.cfg" is located.
+ * directory where "reality.cfg" is located.
  */
 typedef const char * (*ptr_ConfigGetUserConfigPath)(void);
 #if defined(M64P_CORE_PROTOTYPES)

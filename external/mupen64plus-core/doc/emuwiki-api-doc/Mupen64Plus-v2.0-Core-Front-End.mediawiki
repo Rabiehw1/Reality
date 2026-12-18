@@ -11,7 +11,7 @@ Most libmupen64plus functions return an <tt>m64p_error</tt> return code, which i
 |-
 |Input Parameters
 |'''<tt>APIVersion</tt>''' Integer containing the version number of the Core API used by the front-end.<br />
-'''<tt>ConfigPath</tt>''' File path to folder containing Mupen64Plus.cfg.  Can be NULL.<br />
+'''<tt>ConfigPath</tt>''' File path to folder containing reality.cfg.  Can be NULL.<br />
 '''<tt>DataPath</tt>''' Folder to search first when looking for shared data files.  Can be NULL.<br />
 '''<tt>Context</tt>''' Pointer which will be passed back to the '''<tt>DebugCallback</tt>''' function.  Can be NULL.<br />
 '''<tt>DebugCallback</tt>''' Pointer to function in front-end for receiving debug information and warnings from the core.  This function must be thread-safe.  Can be NULL.  The value of <tt>level</tt> is 1 for an error, 2 for a warning, 3 for info, and 4 for verbose info.<br />
@@ -22,7 +22,7 @@ Most libmupen64plus functions return an <tt>m64p_error</tt> return code, which i
 |This function must be called before any other libmupen64plus functions.
 |-
 |Usage
-|This function initializes libmupen64plus for use by allocating memory, creating data structures, and loading the configuration file.  If '''<tt>ConfigPath</tt>''' is NULL, libmupen64plus will search for the configuration file in its usual place (On Linux, in <tt>~/.config/mupen64plus/</tt>).  This function may return <tt>M64ERR_INCOMPATIBLE</tt> if older front-end is used with newer core.
+|This function initializes libmupen64plus for use by allocating memory, creating data structures, and loading the configuration file.  If '''<tt>ConfigPath</tt>''' is NULL, libmupen64plus will search for the configuration file in its usual place (On Linux, in <tt>~/.config/reality/</tt>).  This function may return <tt>M64ERR_INCOMPATIBLE</tt> if older front-end is used with newer core.
 |}
 <br />
 {| border="1"

@@ -1,3 +1,4 @@
+/* Reality, 2026-12-18: use Reality settings paths. */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  *   Mupen64plus-core - osal/files_win32.c                                 *
  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
@@ -160,7 +161,7 @@ const char * osal_get_user_configpath(void)
 {
     wchar_t home[MAX_PATH];
     static char outString[UTF8_PATH_CAP];
-    const wchar_t suffix[] = L"\\Mupen64Plus\\";
+    const wchar_t suffix[] = L"\\Reality\\";
     if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, home))
         && wcslen(home) + sizeof(suffix)/sizeof(*suffix) <= MAX_PATH)
     {

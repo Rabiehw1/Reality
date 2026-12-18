@@ -9,3 +9,14 @@ Reality patches to rsp-cxd4 (external/rsp-cxd4):
 - su.c SP_CP0_MF: after 100000 DP_STATUS reads in one task, give way to the CPU
   (set HALT; the core resumes at the same PC), as cxd4 does for SP_STATUS.
 - module.c: RealityRspState() export for Reality's freeze detector.
+
+Reality changes to mupen64plus-core, 2026-12-18 (GPL-2.0-or-later)
+- src/osal/files_win32.c and subprojects/minizip/ioapi.c use wide Windows
+  filesystem calls at the UTF-8 boundary, including ZIP input.
+- src/api/config.c writes reality.cfg with a Reality header. The API comment,
+  README files, API docs and macOS bundle instructions use the same filename.
+- src/osal/files_{win32,macos,unix}.c use Reality for Windows and macOS
+  profile directories and reality for XDG config, cache and data directories.
+- src/main/main.c and savestates.c identify Reality in status and error
+  messages. API identifiers and the M64+SAVE signature are unchanged.
+- No migration. Existing settings files are left in place.

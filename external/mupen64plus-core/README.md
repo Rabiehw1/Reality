@@ -185,7 +185,7 @@ config file to the directory path in which the plugins have been installed.
 The keys or joystick/mouse inputs which will be mapped to the N64 controller
 for playing the games are determined by the input plugin.  The emulator core
 also supports several key commands during emulation, which may be configured by
-editing the __*~/.config/mupen64plus/mupen64plus.cfg*__ file.  They are:
+editing the __*~/.config/reality/reality.cfg*__ file.  They are:
 - **Escape (Esc)** Quit the emulator
 - **0-9** Select virtual 'slot' for save/load state (F5 and F7) commands
 - **F5** Save emulator state

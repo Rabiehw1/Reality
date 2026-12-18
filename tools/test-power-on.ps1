@@ -25,7 +25,7 @@ foreach ($mode in 'cold','delegated','legacy','damaged','headless') {
         $saves = Join-Path $root 'cold/saves'
         if (Test-Path -LiteralPath $saves) { Copy-Item -LiteralPath $saves -Destination $folder -Recurse }
     }
-    [IO.File]::WriteAllLines((Join-Path $folder 'mupen64plus.cfg'),@('[Audio-Reality]','Mute = True'))
+    [IO.File]::WriteAllLines((Join-Path $folder 'reality.cfg'),@('[Audio-Reality]','Mute = True'))
     $options = @('-config_path',$folder,'-logs_path',$folder,'--windowed','--frames','360')
     if ($mode -eq 'headless') { $options += '--headless' }
     if ($mode -ne 'legacy') {

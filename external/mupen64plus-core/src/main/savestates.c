@@ -1,3 +1,4 @@
+/* Reality, 2026-12-18: name Reality in user-facing messages. */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  *   Mupen64plus - savestates.c                                            *
  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
@@ -237,7 +238,7 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
 
     if(strncmp((char *)curr, savestate_magic, 8)!=0)
     {
-        main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "State file: %s is not a valid Mupen64plus savestate.", filepath);
+        main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "State file: %s is not a valid Reality savestate.", filepath);
         gzclose(f);
         SDL_UnlockMutex(savestates_lock);
         return 0;
@@ -250,7 +251,7 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
     version = (version << 8) | *curr++;
     if((version >> 16) != (savestate_latest_version >> 16))
     {
-        main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "State version (%08x) isn't compatible. Please update Mupen64Plus.", version);
+        main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "State version (%08x) isn't compatible. Please update Reality.", version);
         gzclose(f);
         SDL_UnlockMutex(savestates_lock);
         return 0;
@@ -281,7 +282,7 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
             (queue_bytes = gzread(f, queue, sizeof(queue))) < 0 ||
             (queue_bytes % 4) != 0)
         {
-            main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "Could not read Mupen64Plus savestate 1.0 data from %s", filepath);
+            main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "Could not read Reality savestate 1.0 data from %s", filepath);
             free(savestateData);
             gzclose(f);
             SDL_UnlockMutex(savestates_lock);
@@ -294,7 +295,7 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
             gzread(f, queue, sizeof(queue)) != sizeof(queue) ||
             gzread(f, using_tlb_data, sizeof(using_tlb_data)) != sizeof(using_tlb_data))
         {
-            main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "Could not read Mupen64Plus savestate 1.1 data from %s", filepath);
+            main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "Could not read Reality savestate 1.1 data from %s", filepath);
             free(savestateData);
             gzclose(f);
             SDL_UnlockMutex(savestates_lock);
@@ -309,7 +310,7 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
             gzread(f, using_tlb_data, sizeof(using_tlb_data)) != sizeof(using_tlb_data) ||
             gzread(f, data_0001_0200, sizeof(data_0001_0200)) != sizeof(data_0001_0200))
         {
-            main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "Could not read Mupen64Plus savestate 1.2+ data from %s", filepath);
+            main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "Could not read Reality savestate 1.2+ data from %s", filepath);
             free(savestateData);
             gzclose(f);
             SDL_UnlockMutex(savestates_lock);
@@ -1467,7 +1468,7 @@ int savestates_load(void)
                 {
                     free(filepath);
                     filepath = NULL;
-                    main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "No Mupen64Plus/PJ64 state file found for slot %i", slot);
+                    main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "No Reality/PJ64 state file found for slot %i", slot);
                     type = savestates_type_unknown;
                 }
             }

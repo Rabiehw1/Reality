@@ -370,7 +370,7 @@ The special Get functions return the configuration value directly rather than wr
 |The Mupen64Plus library must already be initialized before calling this function.
 |-
 |Usage
-|This function may be used by the plugins or front-end to get a path to the directory for storing user-specific configuration files.  This will be the directory where the configuration file "mupen64plus.cfg" is located.
+|This function may be used by the plugins or front-end to get a path to the directory for storing user-specific configuration files.  This will be the directory where the configuration file "reality.cfg" is located.
 |}
 <br />
 {| border="1"

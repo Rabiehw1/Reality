@@ -276,16 +276,16 @@ const std::vector<Spec> &catalogue()
 		choice("Core", "SaveFilenameFormat", "Save file names", {{"0", "Game's internal name"}, {"1", "Name and checksum"}});
 		choice("Core", "SaveDiskFormat", "64DD save format", {{"0", "Full disk copy"}, {"1", "Changes only"}});
 		toggle("Core", "OnScreenDisplay", "On-screen display", false,
-		       "Reality is built without Mupen64Plus's on-screen display, so this has no effect.");
+		       "Reality is built without the core's on-screen display, so this has no effect.");
 		toggle("Core", "EnableDebugger", "Debugger", false,
-		       "Reality is built without Mupen64Plus's debugger, so this has no effect.");
+		       "Reality is built without the core's debugger, so this has no effect.");
 		for (const char *path : {"SharedDataPath", "SaveStatePath", "ScreenshotPath", "SaveSRAMPath"})
 			fixed("Core", path, "", "Reality sets this at every launch from Arcadia's folders.", C::ReadOnly);
 		toggle("Core", "GbCameraVideoCaptureBackend1", "Game Boy Camera capture backend");
 		// Hotkeys
 		fixed("CoreEvents", "Kbd Mapping *", "", "", C::Key);
 		fixed("CoreEvents", "Joy Mapping *", "",
-		      "A Mupen64Plus joystick event, such as J0B6 (joystick 0, button 6). Reality's own controller hotkeys "
+		      "A joystick event, such as J0B6 (joystick 0, button 6). Reality's own controller hotkeys "
 		      "are Guide or Back + Start for this menu and Back + LB / RB for states.",
 		      C::Automatic);
 		// RSP
@@ -1516,7 +1516,13 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 			ImGui::TextColored(kGrey, "%s", state.launched_by_arcadia ? "ARCADIA / REALITY" : "REALITY");
 			const float full = ImGui::GetContentRegionAvail().x;
 			if (d.settings)
-				d.draw_settings(state, line, full, card_height);
+			{
+				const float top = ImGui::GetCursorPosY();
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextColored(kGrey, "%s", "N64 core: Mupen64Plus (GPL-2.0+)\nParaLLEl-RDP (MIT)  /  cxd4 (CC0)");
+				ImGui::PopTextWrapPos();
+				d.draw_settings(state, line, full, card_height - (ImGui::GetCursorPosY() - top));
+			}
 			else
 				d.draw_files(line, full, card_height);
 		}

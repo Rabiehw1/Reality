@@ -1,3 +1,4 @@
+/* Reality, 2026-12-18: use Reality settings paths. */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  *   Mupen64plus-core - osal/files_unix.c                                  *
  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
@@ -175,12 +176,12 @@ const char * osal_get_user_configpath(void)
     int rval;
 
     /* first, try the XDG_CONFIG_HOME environment variable */
-    rval = get_xdg_dir(retpath, "XDG_CONFIG_HOME", "mupen64plus/");
+    rval = get_xdg_dir(retpath, "XDG_CONFIG_HOME", "reality/");
     if (rval == 0)
         return retpath;
 
     /* then try the HOME environment variable */
-    rval = get_xdg_dir(retpath, "HOME", ".config/mupen64plus/");
+    rval = get_xdg_dir(retpath, "HOME", ".config/reality/");
     if (rval == 0)
         return retpath;
 
@@ -196,12 +197,12 @@ const char * osal_get_user_datapath(void)
     int rval;
 
     /* first, try the XDG_DATA_HOME environment variable */
-    rval = get_xdg_dir(retpath, "XDG_DATA_HOME", "mupen64plus/");
+    rval = get_xdg_dir(retpath, "XDG_DATA_HOME", "reality/");
     if (rval == 0)
         return retpath;
 
     /* then try the HOME environment variable */
-    rval = get_xdg_dir(retpath, "HOME", ".local/share/mupen64plus/");
+    rval = get_xdg_dir(retpath, "HOME", ".local/share/reality/");
     if (rval == 0)
         return retpath;
 
@@ -217,12 +218,12 @@ const char * osal_get_user_cachepath(void)
     int rval;
 
     /* first, try the XDG_CACHE_HOME environment variable */
-    rval = get_xdg_dir(retpath, "XDG_CACHE_HOME", "mupen64plus/");
+    rval = get_xdg_dir(retpath, "XDG_CACHE_HOME", "reality/");
     if (rval == 0)
         return retpath;
 
     /* then try the HOME environment variable */
-    rval = get_xdg_dir(retpath, "HOME", ".cache/mupen64plus/");
+    rval = get_xdg_dir(retpath, "HOME", ".cache/reality/");
     if (rval == 0)
         return retpath;
 

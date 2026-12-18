@@ -52,7 +52,7 @@ The [shared startup library](shared/arcadia-startup/README.md) documents the pro
 
 ### Settings
 
-Everything is kept in `mupen64plus.cfg` in the config folder, so a change made in Arcadia
+Everything is kept in `reality.cfg` in the config folder, so a change made in Arcadia
 lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 
 | Section | Settings |
@@ -96,7 +96,7 @@ Page Up / Page Down) change group; left / right change a value; A toggles, picks
 choice, or waits for a controller button, trigger or key to bind; numbers and text can be
 typed. Each setting shows its description and whether it applies now (video filters, vsync,
 volume, buttons, deadzone, state slot...) or from the next game. Changes are saved to
-`mupen64plus.cfg`, which Arcadia edits too. **Controllers** opens Settings at the
+`reality.cfg`, which Arcadia edits too. **Controllers** opens Settings at the
 controller group.
 
 | Hotkey | Pad | Keyboard |

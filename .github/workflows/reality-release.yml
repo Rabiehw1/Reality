@@ -133,6 +133,10 @@ jobs:
         foreach ($port in "sdl2", "zlib", "libpng") {
           Copy-Item "C:\vcpkg\installed\x64-windows\share\$port\copyright" "$licenses\$port-LICENSE.txt"
         }
+        Copy-Item external\UPSTREAM.txt "$licenses\UPSTREAM.txt"
+        Copy-Item external\mupen64plus-core\doc\gpl-license "$licenses\mupen64plus-GPL.txt"
+        Copy-Item external\mupen64plus-core\doc\lgpl-license "$licenses\mupen64plus-LGPL.txt"
+        Copy-Item external\mupen64plus-core\CREDITS "$licenses\mupen64plus-CREDITS.txt"
         Copy-Item external\mupen64plus-core\LICENSES "$licenses\mupen64plus-core-LICENSES.txt"
         Copy-Item external\parallel-rdp\LICENSE "$licenses\parallel-rdp-LICENSE.txt"
         Copy-Item external\rsp-cxd4\COPYING "$licenses\rsp-cxd4-COPYING.txt"
