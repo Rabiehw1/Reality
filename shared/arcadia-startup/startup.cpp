@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 namespace {
 // The packaged film is 120 frames of 720p30 with stereo 48 kHz audio.
-constexpr int width = 1280, height = 720, rate = 48000, duration = 4000;
+constexpr int width = 1280, height = 720, rate = 48000;
 constexpr size_t pcmSize = rate * 4 * 4;
 using Bytes = std::vector<unsigned char>;
 
@@ -185,6 +185,7 @@ struct Player::Stream {
 	uint64_t start = 0, neutral = 0;
 	bool armed = false;
 
+	std::atomic<unsigned> lengthMs{4000};
 	bool decode(const fs::path& file)
 	{
 		Decoder decoder;
@@ -199,7 +200,31 @@ struct Player::Stream {
 		audio.resize(pcmSize);
 		sound.Reset();
 		end = false;
-		for (int count = 0; count < 120 && !cancel;) {
+		// Preload the second soundtrack before publishing any frames. Keep
+		// one audio clock and the same bounded video queue across the cut.
+		const auto opening = file.parent_path() / "openings" / "reality.mp4";
+		std::error_code ec;
+		ComPtr<IMFSourceReader> second;
+		int limit = 120;
+		if (fs::is_regular_file(opening, ec) && decoder.reader(opening, false, &sound)
+			&& decoder.reader(opening, true, &second)) {
+			constexpr size_t total = rate * 4 * 9;
+			while (!end && !cancel && audio.size() < total)
+				if (!sample(sound.Get(), MF_SOURCE_READER_FIRST_AUDIO_STREAM, audio, end))
+					break;
+			if (audio.size() >= total) {
+				limit = 270;
+				lengthMs = 9000;
+			}
+			audio.resize(limit == 270 ? total : pcmSize);
+			sound.Reset();
+		}
+		end = false;
+		for (int count = 0; count < limit && !cancel;) {
+			if (count == 120 && second.Get()) {
+				video = std::move(second);
+				end = false;
+			}
 			if (end) return false;
 			Bytes frame;
 			if (!sample(video.Get(), MF_SOURCE_READER_FIRST_VIDEO_STREAM, frame, end))
@@ -266,6 +291,7 @@ Result Player::pump(const Host &host)
 	else if (!s.neutral) s.neutral = now;
 	const bool skip = s.armed && controls.skip && SDL_GetKeyboardFocus();
 	if (!controls.skip) s.armed = true;
+	const unsigned duration = s.lengthMs.load();
 	const auto elapsed = s.start ? now - s.start : 0;
 	if (!skip && !s.failed && elapsed < duration)
 	{
