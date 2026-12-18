@@ -704,7 +704,7 @@ struct GameMenu::Impl
 		if (c == Control::Key)
 		{
 			const int code = get_int(s, e);
-			if (code == 0)
+			if (code == 0 || code == 27) // Escape is reserved, even in old profiles.
 				return "Not set";
 			const std::string name = config.key_name ? config.key_name(code) : std::string();
 			return name.empty() ? raw : name;
@@ -825,6 +825,11 @@ struct GameMenu::Impl
 		row = std::clamp(row, 0, int(sec.entries.size()) - 1);
 		const Entry &e = sec.entries[size_t(row)];
 
+		if (in.menu && (mode == Mode::CapturePad || mode == Mode::CaptureKey))
+		{
+			mode = Mode::Browse;
+			return false;
+		}
 		switch (mode)
 		{
 		case Mode::CapturePad:
@@ -835,11 +840,9 @@ struct GameMenu::Impl
 					set_string(sec, e, in.pad_control);
 				mode = Mode::Browse;
 			}
-			else if (in.key == 27)
-				mode = Mode::Browse;
 			return false;
 		case Mode::CaptureKey:
-			// Any key becomes the hotkey (Esc included); B on the controller cancels.
+			// Guide and Escape are reserved for the game menu.
 			if (in.key)
 			{
 				set_int(sec, e, in.key);
@@ -1226,9 +1229,9 @@ struct GameMenu::Impl
 
 		const char *hint = "A change   Left / right adjust   LB / RB section   B back";
 		if (mode == Mode::CapturePad)
-			hint = "Press the button or trigger to use   Back cancels";
+			hint = "Press a button or trigger   Back, Guide or Esc cancels";
 		else if (mode == Mode::CaptureKey)
-			hint = "Press the key to use   B on the controller cancels";
+			hint = "Press a key   B, Guide or Esc cancels";
 		else if (mode == Mode::EditText)
 			hint = "Type, then Enter   Esc cancels";
 		ImGui::TextColored(kGrey, "%s", hint);

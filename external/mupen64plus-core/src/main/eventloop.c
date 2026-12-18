@@ -20,6 +20,7 @@
  *   51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.          *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
+/* Reality, 2026-12-18: reserve Escape and Guide for the game menu. */
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -312,6 +313,17 @@ static int SDLCALL event_sdl_filter(void *userdata, SDL_Event *event)
         case SDL_JOYBUTTONDOWN:
         case SDL_JOYBUTTONUP:
         case SDL_JOYHATMOTION:
+            /* A raw joystick shortcut may alias the Xbox Guide button. */
+            if (event->type == SDL_JOYBUTTONDOWN || event->type == SDL_JOYBUTTONUP)
+            {
+                SDL_GameController *pad = SDL_GameControllerFromInstanceID(event->jbutton.which);
+                if (pad)
+                {
+                    SDL_GameControllerButtonBind guide = SDL_GameControllerGetBindForButton(pad, SDL_CONTROLLER_BUTTON_GUIDE);
+                    if (guide.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && guide.value.button == event->jbutton.button)
+                        return 1; /* keep SDL controller events, skip core shortcuts */
+                }
+            }
             for (cmd = 0; cmd < NumJoyCommands; cmd++)
             {
                 action = MatchJoyCommand(event, (eJoyCommand) cmd);
@@ -486,7 +498,7 @@ int event_set_core_defaults(void)
         sprintf(kbdSaveSlotHelpStr, "SDL keysym for save slot %i", slot);
         ConfigSetDefaultInt(l_CoreEventsConfig, kbdSaveSlotStr, sdl_native2keysym(key), kbdSaveSlotHelpStr);
     }
-    ConfigSetDefaultInt(l_CoreEventsConfig, kbdStop, sdl_native2keysym(SDL_SCANCODE_ESCAPE),          "SDL keysym for stopping the emulator");
+    ConfigSetDefaultInt(l_CoreEventsConfig, kbdStop, sdl_native2keysym(SDL_SCANCODE_UNKNOWN),         "SDL keysym for stopping the emulator");
     ConfigSetDefaultInt(l_CoreEventsConfig, kbdFullscreen, sdl_native2keysym(SDL_NUM_SCANCODES),      "SDL keysym for switching between fullscreen/windowed modes");
     ConfigSetDefaultInt(l_CoreEventsConfig, kbdSave, sdl_native2keysym(SDL_SCANCODE_F5),              "SDL keysym for saving the emulator state");
     ConfigSetDefaultInt(l_CoreEventsConfig, kbdLoad, sdl_native2keysym(SDL_SCANCODE_F7),              "SDL keysym for loading the emulator state");
@@ -547,6 +559,10 @@ static int get_saveslot_from_keysym(int keysym)
 
 void event_sdl_keydown(int keysym, int keymod)
 {
+    /* The video plugin polls Escape. Ignore legacy mappings on both edges. */
+    if (keysym == SDL_SCANCODE_ESCAPE || keysym == SDL_SCANCODE_UNKNOWN)
+        return;
+
 #ifndef NO_KEYBINDINGS
     int slot;
 
@@ -602,6 +618,10 @@ void event_sdl_keydown(int keysym, int keymod)
 
 void event_sdl_keyup(int keysym, int keymod)
 {
+    /* The video plugin polls Escape. Ignore legacy mappings on both edges. */
+    if (keysym == SDL_SCANCODE_ESCAPE || keysym == SDL_SCANCODE_UNKNOWN)
+        return;
+
 #ifndef NO_KEYBINDINGS
     if (keysym == sdl_keysym2native(ConfigGetParamInt(l_CoreEventsConfig, kbdStop)))
     {

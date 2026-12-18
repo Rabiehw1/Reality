@@ -60,6 +60,7 @@ struct MenuInput
 {
 	bool up = false, down = false, left = false, right = false;
 	bool accept = false; // A / Enter
+	bool menu = false; // Guide / Escape always cancel binding capture
 	bool cancel = false; // B / Esc: close the menu, or leave Settings
 	bool page_prev = false, page_next = false; // LB / RB, Page Up / Page Down: settings sections
 	// For settings that take a controller button or a key: the control pressed this frame.

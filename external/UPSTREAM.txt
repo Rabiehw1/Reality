@@ -20,3 +20,6 @@ Reality changes to mupen64plus-core, 2026-12-18 (GPL-2.0-or-later)
 - src/main/main.c and savestates.c identify Reality in status and error
   messages. API identifiers and the M64+SAVE signature are unchanged.
 - No migration. Existing settings files are left in place.
+- 2026-12-18: src/main/eventloop.c reserves Escape and the controller's
+  Guide button for the game menu. Stop defaults to unbound. Other user
+  shortcuts remain available, including a custom Stop key.

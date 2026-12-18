@@ -6,7 +6,7 @@
 //   Left/Right bumper -> L/R, Y -> C-up, Start -> Start, D-pad -> D-pad.
 // Paks per port in [Input-Reality] PortN: auto picks the Rumble Pak for games
 // that use it (from the ROM database) and the Controller Pak otherwise.
-// Hotkeys: Back + LB / RB saves / loads the state. Guide or Back + Start opens the
+// Hotkeys: Back + LB / RB saves / loads the state. Guide, Escape or Back + Start opens the
 // game menu (in the video plugin).
 // Keyboard (port 1): arrows = stick, X = A, C = B, Z = Z, A/S = L/R,
 //   I/J/K/L = C buttons, Enter = Start.
@@ -95,6 +95,8 @@ Binding parse_binding(const char *name)
 	if (!name || !*name || !std::strcmp(name, "none"))
 		return b;
 	b.button = SDL_GameControllerGetButtonFromString(name);
+	if (b.button == SDL_CONTROLLER_BUTTON_GUIDE)
+		return {}; // Reserved for the game menu, including in hand-edited profiles.
 	if (b.button == SDL_CONTROLLER_BUTTON_INVALID)
 	{
 		const int axis = SDL_GameControllerGetAxisFromString(name);

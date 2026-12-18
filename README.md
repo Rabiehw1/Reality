@@ -77,13 +77,14 @@ lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 
 ### Game menu
 
-The controller's **Guide** (Xbox) button, **Back + Start**, or **F2** opens the Arcadia game
+The controller's **Guide** (Xbox) button, **Back + Start**, or **Escape** opens the Arcadia game
 menu over the paused game. It is the same menu as Coppermine's, with the same tiles, order,
 fonts (Roboto Condensed and Font Awesome, shipped in `data/fonts`), sizes and colours:
 Resume game; Save state, Load state; Controllers, Settings; Change disc (greyed out: the N64
 has no discs), Screenshot; Restart game, Manage saves; and Return to library (Quit Reality
 when started on its own). Move with the D-pad, left stick, arrow keys or mouse; A or Enter
-chooses; B, Guide or Esc closes it.
+chooses. B, Guide or Esc closes it. Guide and Escape cancel hotkey capture and stay
+reserved for the menu even if an older profile assigns Escape to Stop.
 
 **Load state** lists the ten save-state slots with their dates; A loads one. **Manage
 saves** lists this game's cartridge save (EEPROM, SRAM or FlashRAM), Controller Pak and save
@@ -101,8 +102,8 @@ controller group.
 
 | Hotkey | Pad | Keyboard |
 |---|---|---|
-| Game menu | Guide, or Back + Start | F2 |
-| Quit to Arcadia | (from the game menu) | Esc |
+| Game menu | Guide, or Back + Start | Escape |
+| Quit to Arcadia | From the game menu | From the game menu |
 | Save / load state | Back + LB / Back + RB | F5 / F7 |
 | State slot | | 0-9 |
 | Screenshot | | F12 |

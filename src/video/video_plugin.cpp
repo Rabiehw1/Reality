@@ -9,7 +9,7 @@
 // can look at it. That costs some speed and buys correctness for the many games
 // that read or modify rendered images.
 //
-// In a window, the controller's Guide button, Back + Start, or F2 opens the Arcadia game
+// In a window, the controller's Guide button, Back + Start, or Escape opens the Arcadia game
 // menu (game_menu.cpp) over the paused game.
 //
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
@@ -698,7 +698,7 @@ bool launched_by_arcadia()
 	       ConfigGetParamBool(section, "LaunchedByArcadia");
 }
 
-// Guide, Back + Start, or F2, as a press (not held).
+// Guide, Back + Start, or Escape, as a press (not held).
 bool menu_requested()
 {
 	static bool was_down = true; // ignore a press held from before the game started
@@ -713,7 +713,7 @@ bool menu_requested()
 		        SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
 	}
 	const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-	down |= keys && keys[SDL_SCANCODE_F2];
+	down |= keys && keys[SDL_SCANCODE_ESCAPE];
 	const bool pressed = down && !was_down;
 	was_down = down;
 	return pressed;
@@ -734,7 +734,7 @@ bool any_pad_button_down()
 				return true;
 	}
 	const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-	return keys && (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_ESCAPE] || keys[SDL_SCANCODE_F2] ||
+	return keys && (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_ESCAPE] ||
 	                keys[SDL_SCANCODE_SPACE]);
 }
 
@@ -823,7 +823,7 @@ void run_menu(Renderer &r)
 	connect_settings(r);
 	log_message(M64MSG_INFO, "game menu opened");
 
-	// The core's own key handling (Esc quits, F5 saves...) is switched off while the
+	// The core's own key handling (F5 saves, F7 loads...) is switched off while the
 	// menu is up, so Esc can close the menu and keys can be captured as hotkeys.
 	SDL_EventFilter core_filter = nullptr;
 	void *core_filter_data = nullptr;
@@ -885,8 +885,7 @@ void run_menu(Renderer &r)
 					if (!r.menu->wants_text())
 						in.accept = true;
 					break;
-				case SDL_SCANCODE_ESCAPE:
-				case SDL_SCANCODE_F2: in.cancel = true; break;
+				case SDL_SCANCODE_ESCAPE: in.menu = in.cancel = true; break;
 				case SDL_SCANCODE_BACKSPACE:
 					if (r.menu->wants_text())
 						in.backspace = true;
@@ -913,8 +912,8 @@ void run_menu(Renderer &r)
 				case SDL_CONTROLLER_BUTTON_DPAD_LEFT: direction(repeat_dir = 3); break;
 				case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: direction(repeat_dir = 4); break;
 				case SDL_CONTROLLER_BUTTON_A: in.accept = true; break;
-				case SDL_CONTROLLER_BUTTON_B:
-				case SDL_CONTROLLER_BUTTON_GUIDE: in.cancel = true; break;
+				case SDL_CONTROLLER_BUTTON_B: in.cancel = true; break;
+				case SDL_CONTROLLER_BUTTON_GUIDE: in.menu = in.cancel = true; break;
 				case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: in.page_prev = true; break;
 				case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: in.page_next = true; break;
 				default: break;
