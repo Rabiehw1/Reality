@@ -837,14 +837,11 @@ void run_menu(Renderer &r)
 	Reality::MenuAction after = Reality::MenuAction::None;
 	int stick_x = 0, stick_y = 0;     // last left-stick direction, for one move per push
 	bool trigger_down[2] = {};        // for capturing a trigger as a button
-	int repeat_dir = 0;               // D-pad held: 1 up, 2 down, 3 left, 4 right
-	Uint32 repeat_at = 0;
 	bool text_input = false;
 	Uint64 last = SDL_GetPerformanceCounter();
 	bool quit = false;
 	while (r.menu->is_open())
 	{
-		const bool capturing = r.menu->capturing();
 		Reality::MenuInput in;
 		auto direction = [&](int dir) {
 			switch (dir)
@@ -869,9 +866,7 @@ void run_menu(Renderer &r)
 				const SDL_Scancode sc = e.key.keysym.scancode;
 				if (!e.key.repeat)
 					in.key = int(sdl_scancode2keysym(uint16_t(sc)));
-				const bool arrow = sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_LEFT ||
-				                   sc == SDL_SCANCODE_RIGHT;
-				if (e.key.repeat && !arrow && sc != SDL_SCANCODE_BACKSPACE)
+				if (e.key.repeat && sc != SDL_SCANCODE_BACKSPACE)
 					break;
 				switch (sc)
 				{
@@ -907,10 +902,10 @@ void run_menu(Renderer &r)
 						in.pad_control = name;
 				switch (button)
 				{
-				case SDL_CONTROLLER_BUTTON_DPAD_UP: direction(repeat_dir = 1); break;
-				case SDL_CONTROLLER_BUTTON_DPAD_DOWN: direction(repeat_dir = 2); break;
-				case SDL_CONTROLLER_BUTTON_DPAD_LEFT: direction(repeat_dir = 3); break;
-				case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: direction(repeat_dir = 4); break;
+				case SDL_CONTROLLER_BUTTON_DPAD_UP: direction(1); break;
+				case SDL_CONTROLLER_BUTTON_DPAD_DOWN: direction(2); break;
+				case SDL_CONTROLLER_BUTTON_DPAD_LEFT: direction(3); break;
+				case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: direction(4); break;
 				case SDL_CONTROLLER_BUTTON_A: in.accept = true; break;
 				case SDL_CONTROLLER_BUTTON_B: in.cancel = true; break;
 				case SDL_CONTROLLER_BUTTON_GUIDE: in.menu = in.cancel = true; break;
@@ -918,21 +913,16 @@ void run_menu(Renderer &r)
 				case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: in.page_next = true; break;
 				default: break;
 				}
-				if (repeat_dir && button >= SDL_CONTROLLER_BUTTON_DPAD_UP && button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
-					repeat_at = SDL_GetTicks() + 400;
 				break;
 			}
-			case SDL_CONTROLLERBUTTONUP:
-				if (e.cbutton.button >= SDL_CONTROLLER_BUTTON_DPAD_UP &&
-				    e.cbutton.button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
-					repeat_dir = 0;
-				break;
+			case SDL_CONTROLLERDEVICEREMOVED: in.disconnected = true; break;
 			case SDL_CONTROLLERAXISMOTION:
 				if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
 				{
 					const int dir = e.caxis.value > 20000 ? 1 : e.caxis.value < -20000 ? -1 : 0;
 					int &held = e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX ? stick_x : stick_y;
-					if (dir != held && dir != 0)
+					if (dir == 0 && std::abs(int(e.caxis.value)) > 12000) break;
+					if (!held && dir != 0)
 					{
 						if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX)
 							direction(dir < 0 ? 3 : 4);
@@ -960,13 +950,6 @@ void run_menu(Renderer &r)
 			after = Reality::MenuAction::Quit;
 			break;
 		}
-		// Holding the D-pad repeats, for long lists and numbers.
-		if (repeat_dir && !capturing && SDL_TICKS_PASSED(SDL_GetTicks(), repeat_at))
-		{
-			direction(repeat_dir);
-			repeat_at = SDL_GetTicks() + 70;
-		}
-
 		follow_window_size(r);
 		const unsigned w = r.platform->get_surface_width(), h = r.platform->get_surface_height();
 		if (SDL_Window *win = game_window())

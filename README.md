@@ -78,22 +78,19 @@ lasts; `--fullscreen`, `--windowed` and `--upscale` only change one run.
 ### Game menu
 
 The controller's **Guide** (Xbox) button, **Back + Start**, or **Escape** opens the Arcadia game
-menu over the paused game. It is the same menu as Coppermine's, with the same tiles, order,
-fonts (Roboto Condensed and Font Awesome, shipped in `data/fonts`), sizes and colours:
-Resume game; Save state, Load state; Controllers, Settings; Change disc (greyed out: the N64
-has no discs), Screenshot; Restart game, Manage saves; and Return to library (Quit Reality
-when started on its own). Move with the D-pad, left stick, arrow keys or mouse; A or Enter
-chooses. B, Guide or Esc closes it. Guide and Escape cancel hotkey capture and stay
-reserved for the menu even if an older profile assigns Escape to Stop.
+menu over the paused game. Choose **Resume game**, **Save state**, **Load state**,
+**Settings** or **Return to library** (**Quit Reality** when started on its own).
+Use the D-pad, left stick, arrows or mouse. A or Enter selects. B, Guide or Escape
+goes back. Guide and Escape cancel binding capture.
 
-**Load state** lists the ten save-state slots with their dates; A loads one. **Manage
-saves** lists this game's cartridge save (EEPROM, SRAM or FlashRAM), Controller Pak and save
-states; A, then A again, deletes one.
+**Load state** lists the ten slots with their dates. Under **Settings → General**,
+take a screenshot, restart the game, select the save slot or manage cartridge,
+Controller Pak and state files. For restart or delete, move right from Cancel and confirm.
 
-**Settings** shows every setting in the emulator, straight from Mupen64Plus's settings
-registry, grouped as Video, Audio, Controllers, Port 1-4 buttons, Emulation (the core),
-Hotkeys, RSP and This game (what Reality worked out at launch, read-only). LB / RB (or
-Page Up / Page Down) change group; left / right change a value; A toggles, picks the next
+**Settings** exposes the full runtime registry under General, Video, Audio, Controllers
+and Nintendo 64. The console tab includes the RSP, session information and additional
+plugin sections. LB / RB or Page Up / Page Down switch tabs. Up / down moves one row
+per press; left / right change a value; A toggles, picks the next
 choice, or waits for a controller button, trigger or key to bind; numbers and text can be
 typed. Each setting shows its description and whether it applies now (video filters, vsync,
 volume, buttons, deadzone, state slot...) or from the next game. Changes are saved to

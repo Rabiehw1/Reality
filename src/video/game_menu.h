@@ -1,8 +1,4 @@
-// Reality's in-game menu: the Arcadia game menu that Coppermine and Titan show (same
-// tiles, order, fonts, sizes and colours as Coppermine's), drawn with Dear ImGui
-// through ParaLLEl-RDP's Vulkan device. Its Settings, Load state and Manage saves
-// pages are Reality's own.
-//
+// Reality’s in-game menu and native settings, drawn through ParaLLEl-RDP.
 // The menu knows nothing about windows or controllers: the video plugin feeds it
 // navigation input and the emulator's state, and carries out the action it returns.
 //
@@ -43,7 +39,7 @@ enum class MenuAction
 	Quit,
 };
 
-// What the tiles show; read from the emulator each frame.
+// What the menu shows; read from the emulator each frame.
 struct MenuState
 {
 	int slot = 0;
@@ -69,6 +65,7 @@ struct MenuInput
 	// Text typed this frame (UTF-8) and Backspace, for text settings.
 	std::string text;
 	bool backspace = false;
+	bool disconnected = false;
 	float wheel = 0.0f;
 	bool mouse_valid = false;
 	float mouse_x = 0.0f, mouse_y = 0.0f; // in output pixels
@@ -103,8 +100,7 @@ public:
 	// text_font and icon_font are TrueType files; a missing text font falls back to
 	// ImGui's built-in font, a missing icon font just drops the icons.
 	// text_font: the Settings page's text (Segoe UI); icon_font: its icons (Material
-	// Symbols); menu_fonts: the folder with the Arcadia menu's fonts (Roboto Condensed,
-	// Roboto Medium and Font Awesome, as Coppermine ships them).
+	// Symbols); menu_fonts locates the fonts folder next to the packaged branding.
 	bool init(Vulkan::Device &device, const std::string &text_font, const std::string &icon_font,
 	          const std::string &menu_fonts);
 	// The save-state slot chosen in Load state (for MenuAction::LoadState).

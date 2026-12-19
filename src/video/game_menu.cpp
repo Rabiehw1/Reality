@@ -1,13 +1,5 @@
 // Reality's in-game menu. See game_menu.h.
 //
-// The main page is the Arcadia game menu, built as Coppermine builds it
-// (ui/xui/popup-menu.cc, RootPopupMenu): a 720-pixel cream card; "Game menu" in
-// Roboto Condensed 26 with a close button; the "ARCADIA / ..." caption; tiles in
-// Roboto Condensed 34 with Font Awesome icons, 1.85 lines tall: Resume game; Save
-// state, Load state; Controllers, Settings; Change disc, Screenshot; Restart game,
-// Manage saves; and, below a rule, a borderless blue "Return to library". The N64
-// has no discs, so Change disc is shown greyed out to keep the layout.
-//
 // The Settings page lists every setting in the emulator's registry (Mupen64Plus's
 // configuration API): the core's, the hotkeys, the RSP's and Reality's plugins'. A
 // small catalogue below gives the better-known ones a label and a proper control;
@@ -18,6 +10,9 @@
 #include "game_menu.h"
 
 #include <algorithm>
+#include <png.h>
+#include <cerrno>
+#include <climits>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
@@ -69,33 +64,6 @@ constexpr ImWchar kIconRanges[] = {
 	kIconBack, kIconBack, kIconLogout, kIconLogout, kIconSettings, kIconSettings,
 	kIconControllers, kIconControllers, kIconChevronLeft, kIconChevronRight, kIconLock, kIconLock, 0,
 };
-
-// Font Awesome 6 code points, as Coppermine's menu uses them (IconsFontAwesome6.h).
-constexpr ImWchar kFaCirclePlay = 0xf144;
-constexpr ImWchar kFaDownload = 0xf019;
-constexpr ImWchar kFaClockRotateLeft = 0xf1da;
-constexpr ImWchar kFaGamepad = 0xf11b;
-constexpr ImWchar kFaGears = 0xf085;
-constexpr ImWchar kFaCompactDisc = 0xf51f;
-constexpr ImWchar kFaCamera = 0xf030;
-constexpr ImWchar kFaArrowsRotate = 0xf021;
-constexpr ImWchar kFaFloppyDisk = 0xf0c7;
-constexpr ImWchar kFaArrowLeft = 0xf060;
-constexpr ImWchar kFaRanges[] = {0xf000, 0xf8ff, 0}; // ICON_MIN_FA .. ICON_MAX_FA
-
-// Main page: tile 0 spans the card, tiles 1-8 are two columns, the footer is below a rule.
-constexpr int kLastTile = 8;
-constexpr int kFooter = kLastTile + 1;
-enum Tile
-{
-	TileResume, TileSave, TileLoad, TileControllers, TileSettings, TileChangeDisc, TileScreenshot,
-	TileRestart, TileManageSaves,
-};
-
-constexpr ImU32 kBlue = IM_COL32(15, 35, 173, 255);
-constexpr ImU32 kPaper = IM_COL32(249, 246, 241, 255);
-constexpr ImU32 kInk = IM_COL32(24, 24, 25, 255);
-const ImVec4 kGrey(0.4f, 0.4f, 0.4f, 1.0f);
 
 std::string utf8(ImWchar cp)
 {
@@ -397,10 +365,7 @@ struct GameMenu::Impl
 	float font_px = 0.0f;    // Settings text size the atlas was built for
 	float font_scale = 0.0f; // menu scale the atlas was built for
 	ImFont *body = nullptr;    // Settings pages: Segoe UI + Material Symbols
-	ImFont *caption = nullptr; // Roboto Medium 16
-	ImFont *medium = nullptr;  // Roboto Condensed 26
-	ImFont *tiles = nullptr;   // Roboto Condensed 34 + Font Awesome 18
-	bool has_fa = false;
+	Vulkan::ImageHandle logo;
 	bool has_icons = false;
 	bool open = false;
 	int item = 0;
@@ -415,7 +380,7 @@ struct GameMenu::Impl
 		int slot = -1; // save states
 	};
 	std::vector<SaveFile> files;
-	int file_row = 0, previous_file_row = -1;
+	int file_row = 0;
 	bool confirm_delete = false;
 	int slot_chosen = 0;
 
@@ -423,9 +388,7 @@ struct GameMenu::Impl
 	ConfigApi config;
 	bool settings = false;
 	std::vector<Section> sections;
-	int section = 0;
-	int row = 0;
-	int previous_row = -1;
+	float file_scroll = 0;
 	Mode mode = Mode::Browse;
 	std::string edit_text;
 	bool dirty = false;
@@ -441,8 +404,6 @@ struct GameMenu::Impl
 	{
 		ImGuiIO &io = ImGui::GetIO();
 		io.Fonts->Clear();
-		auto font_file = [&](const char *name) { return menu_fonts + name; };
-
 		// Settings pages: Segoe UI with Material Symbols.
 		ImFontConfig text;
 		text.OversampleH = 2;
@@ -467,27 +428,6 @@ struct GameMenu::Impl
 			has_icons = io.Fonts->AddFontFromFileTTF(icon_font.c_str(), px * 1.15f, &icons, kIconRanges) != nullptr;
 		}
 
-		// The Arcadia game menu, at Coppermine's sizes (FontManager::Rebuild).
-		auto menu_font = [&](const char *file, float size) -> ImFont * {
-			const std::string path = font_file(file);
-			if (file_exists(path))
-				if (ImFont *f = io.Fonts->AddFontFromFileTTF(path.c_str(), size * scale))
-					return f;
-			return body;
-		};
-		caption = menu_font("Roboto-Medium.ttf", 16.0f);
-		medium = menu_font("RobotoCondensed-Regular.ttf", 26.0f);
-		tiles = menu_font("RobotoCondensed-Regular.ttf", 34.0f);
-		has_fa = false;
-		const std::string fa = font_file("font_awesome_6_1_1_solid.min.otf");
-		if (tiles != body && file_exists(fa))
-		{
-			ImFontConfig icons;
-			icons.MergeMode = true;
-			icons.GlyphOffset = ImVec2(0, -3 * scale);
-			icons.GlyphMinAdvanceX = 32.0f * scale;
-			has_fa = io.Fonts->AddFontFromFileTTF(fa.c_str(), 18.0f * scale, &icons, kFaRanges) != nullptr;
-		}
 		io.FontDefault = body;
 
 		unsigned char *pixels = nullptr;
@@ -505,43 +445,13 @@ struct GameMenu::Impl
 
 		ImGuiStyle &style = ImGui::GetStyle();
 		style = ImGuiStyle();
-		ImGui::StyleColorsLight(&style);
-	}
-
-	std::string fa_label(ImWchar icon, const char *text) const
-	{
-		return has_fa ? utf8(icon) + "  " + text : std::string(text);
+		ImGui::StyleColorsDark(&style);
 	}
 
 	std::string label(ImWchar icon, const char *text) const
 	{
 		return has_icons ? utf8(icon) + "  " + text : std::string(text);
 	}
-
-	void move(int dx, int dy)
-	{
-		const int i = item;
-		if (dy < 0 && i > 0)
-			item = i == kFooter ? kLastTile - 1 : std::max(0, i - 2);
-		else if (dy > 0 && i < kFooter)
-			item = i == 0 ? 1 : std::min(kFooter, i + 2);
-		else if (dx < 0 && i > 0 && i <= kLastTile && i % 2 == 0)
-			--item;
-		else if (dx > 0 && i > 0 && i < kLastTile && i % 2 == 1)
-			++item;
-		// Change disc is greyed out on the N64: step past it, or stay put.
-		if (item == TileChangeDisc)
-		{
-			if (dy > 0)
-				item = TileRestart;
-			else if (dy < 0)
-				item = TileControllers;
-			else
-				item = i;
-		}
-	}
-
-	// ----- settings model -----
 
 	bool have_config() const
 	{
@@ -781,54 +691,169 @@ struct GameMenu::Impl
 		}
 	}
 
-	void open_settings(const char *first_section)
+	enum class Command { Setting, Screenshot, Disc, Restart, Saves };
+	struct Row
+	{
+		std::string group;
+		Command command;
+		int section = -1, entry = -1;
+	};
+	struct Tab
+	{
+		std::vector<Row> rows;
+		int selected = 0;
+		float scroll = 0;
+	};
+	Tab tabs[5];
+	int tab = 0;
+	bool reveal = true;
+	bool confirm_restart = false, destructive = false;
+
+	void open_settings()
 	{
 		load_sections();
-		settings = true;
-		section = 0;
-		for (size_t i = 0; i < sections.size(); i++)
-			if (first_section && sections[i].name == first_section)
-				section = int(i);
-		row = 0;
-		previous_row = -1;
+		for (auto &t : tabs)
+			t.rows.clear();
+		auto &general = tabs[0].rows;
+		general.push_back({"Game session", Command::Screenshot});
+		general.push_back({"Game session", Command::Disc});
+		general.push_back({"Game session", Command::Restart});
+		general.push_back({"Saves & storage", Command::Saves});
+
+		// Every registered entry gets exactly one row. Unknown plugin sections
+		// retain their own group on the console tab.
+		for (int si = 0; si < int(sections.size()); ++si)
+		{
+			const auto &s = sections[si];
+			for (int ei = 0; ei < int(s.entries.size()); ++ei)
+			{
+				const auto &key = s.entries[ei].key;
+				int target = 4;
+				std::string group = s.label;
+				if (s.name == "Core" || s.name == "CoreEvents")
+					target = 0;
+				else if (s.name == "Video-Reality" || s.name == "Video-General")
+					target = 1;
+				else if (s.name == "Audio-Reality")
+					target = 2;
+				else if (s.name.find("Input-Reality") == 0)
+					target = 3;
+
+				if (s.name == "Core" && key == "CurrentStateSlot")
+				{
+					general.insert(general.begin() + 4, {"Saves & storage", Command::Setting, si, ei});
+					continue;
+				}
+				if (s.name == "Video-Reality")
+				{
+					if (key == "Upscale" || key == "VSync" || key == "CropOverscan")
+						group = "Display";
+					else if (key.find("VI") == 0 || key == "DownscaleSteps" || key == "UpscaleDeinterlacing")
+						group = "Video interface";
+					else if (key == "Fullscreen" || key.find("Window") == 0)
+						group = "Window";
+					else
+						group = "Renderer";
+				}
+				tabs[target].rows.push_back({group, Command::Setting, si, ei});
+			}
+		}
+		auto &video = tabs[1].rows;
+		auto rank = [&](const Row &r) {
+			auto &key = sections[r.section].entries[r.entry].key;
+			if (r.group == "Display") return 0;
+			if (key == "VIFilters") return 1;
+			if (key == "DownscaleSteps") return 2;
+			if (key == "UpscaleDeinterlacing") return 3;
+			if (r.group == "Video interface") return 4;
+			return r.group == "Window" ? 5 : 6;
+		};
+		std::stable_sort(video.begin(), video.end(), [&](const Row &a, const Row &b) { return rank(a) < rank(b); });
+		for (auto &t : tabs)
+			t.selected = std::clamp(t.selected, 0, std::max(0, int(t.rows.size()) - 1));
+		settings = reveal = true;
 		mode = Mode::Browse;
 		message.clear();
 	}
 
 	void close_settings()
 	{
-		if (dirty && config.save_file)
-			config.save_file();
-		dirty = false;
-		settings = false;
+		if (dirty && config.save_file && config.save_file() != M64ERR_SUCCESS)
+		{
+			message = "Could not save settings. Check profile permissions and retry.";
+			return;
+		}
+		dirty = settings = confirm_restart = false;
 		mode = Mode::Browse;
 	}
 
-	void change_section(int dir)
+	void select_tab(int index)
 	{
-		const int n = int(sections.size());
-		if (n == 0)
-			return;
-		section = (section + dir + n) % n;
-		row = 0;
-		previous_row = -1;
+		tab = (index + 5) % 5;
+		reveal = true;
 		message.clear();
 	}
 
-	// One frame of input on the Settings page; returns true when it should close.
-	bool settings_input(const MenuInput &in)
+	MenuAction settings_input(const MenuInput &in, int slot)
 	{
-		if (sections.empty())
-			return in.cancel;
-		section = std::clamp(section, 0, int(sections.size()) - 1);
-		const Section &sec = sections[size_t(section)];
-		row = std::clamp(row, 0, int(sec.entries.size()) - 1);
-		const Entry &e = sec.entries[size_t(row)];
+		auto &t = tabs[tab];
+		if (mode == Mode::Browse)
+		{
+			if (in.cancel)
+				close_settings();
+			else if (in.page_prev || in.page_next)
+				select_tab(tab + (in.page_next ? 1 : -1));
+			else if (in.up || in.down)
+			{
+				const int step = in.up ? -1 : 1;
+				int next = t.selected + step;
+				if (next >= 0 && next < int(t.rows.size()) && t.rows[next].command == Command::Disc)
+					next += step;
+				if (next >= 0 && next < int(t.rows.size()))
+					t.selected = next;
+				reveal = true;
+				message.clear();
+			}
+			else if (!t.rows.empty())
+			{
+				const Row &r = t.rows[t.selected];
+				if (r.command == Command::Setting)
+				{
+					auto &s = sections[r.section];
+					auto &e = s.entries[r.entry];
+					if (in.left || in.right)
+						adjust(s, e, in.left ? -1 : 1);
+					else if (in.accept)
+						activate(s, e);
+				}
+				else if (in.accept)
+				{
+					if (r.command == Command::Screenshot) return MenuAction::Screenshot;
+					if (r.command == Command::Restart)
+					{
+						confirm_restart = true;
+						destructive = false;
+					}
+					if (r.command == Command::Saves)
+						open_files_page(Page::Saves, slot);
+				}
+			}
+		}
+		else
+		{
+			const Row &r = t.rows[t.selected];
+			auto &s = sections[r.section];
+			edit_input(in, s, s.entries[r.entry]);
+		}
+		return MenuAction::None;
+	}
 
-		if (in.menu && (mode == Mode::CapturePad || mode == Mode::CaptureKey))
+	void edit_input(const MenuInput &in, const Section &sec, const Entry &e)
+	{
+		if (in.menu || in.disconnected)
 		{
 			mode = Mode::Browse;
-			return false;
+			return;
 		}
 		switch (mode)
 		{
@@ -840,7 +865,7 @@ struct GameMenu::Impl
 					set_string(sec, e, in.pad_control);
 				mode = Mode::Browse;
 			}
-			return false;
+			return;
 		case Mode::CaptureKey:
 			// Guide and Escape are reserved for the game menu.
 			if (in.key)
@@ -850,7 +875,7 @@ struct GameMenu::Impl
 			}
 			else if (in.pad_control == "b" || in.pad_control == "back")
 				mode = Mode::Browse;
-			return false;
+			return;
 		case Mode::EditText:
 			edit_text += in.text;
 			if (in.backspace && !edit_text.empty())
@@ -862,7 +887,24 @@ struct GameMenu::Impl
 			}
 			if (in.accept)
 			{
-				set_string(sec, e, edit_text);
+				if (e.type == M64TYPE_INT || e.type == M64TYPE_FLOAT)
+				{
+					char *end = nullptr;
+					errno = 0;
+					const double v = std::strtod(edit_text.c_str(), &end);
+					if (end == edit_text.c_str() || *end || errno || !std::isfinite(v) ||
+					    (e.type == M64TYPE_INT && (v != std::trunc(v) || v < INT_MIN || v > INT_MAX)) ||
+					    std::fabs(v) > FLT_MAX ||
+					    (control(e) == Control::Range && (v < e.spec->min || v > e.spec->max)))
+					{
+						message = "Enter a valid value within the allowed range.";
+						return;
+					}
+					if (e.type == M64TYPE_INT) set_int(sec, e, int(v));
+					else set_float(sec, e, float(v));
+				}
+				else set_string(sec, e, edit_text);
+				message.clear();
 				mode = Mode::Browse;
 			}
 			else if (in.cancel)
@@ -873,32 +915,11 @@ struct GameMenu::Impl
 				mode = Mode::Browse;
 				adjust(sec, e, in.left ? -1 : 1);
 			}
-			return false;
+			return;
 		case Mode::Browse:
 			break;
 		}
 
-		if (in.cancel)
-			return true;
-		if (in.page_prev || in.page_next)
-		{
-			change_section(in.page_next ? 1 : -1);
-			return false;
-		}
-		if (in.up && row > 0)
-			row--;
-		if (in.down && row + 1 < int(sec.entries.size()))
-			row++;
-		if (in.up || in.down)
-			message.clear();
-		const Entry &cur = sec.entries[size_t(row)];
-		if (in.left)
-			adjust(sec, cur, -1);
-		if (in.right)
-			adjust(sec, cur, 1);
-		if (in.accept)
-			activate(sec, cur);
-		return false;
 	}
 
 	// ----- Load state and Manage saves -----
@@ -995,7 +1016,7 @@ struct GameMenu::Impl
 			}
 		}
 		file_row = std::clamp(file_row, 0, std::max(0, int(files.size()) - 1));
-		previous_file_row = -1;
+		reveal = true;
 		confirm_delete = false;
 	}
 
@@ -1048,196 +1069,332 @@ struct GameMenu::Impl
 				}
 			}
 			else
-				confirm_delete = true;
+				confirm_delete = true, destructive = false;
 		}
 		return 0;
 	}
 
-	void draw_files(float line, float full, float card_height)
+	// Drawing and hit testing share the same coordinates, in reference pixels.
+	struct Canvas
 	{
-		ImGuiIO &io = ImGui::GetIO();
-		const bool states = page_kind == Page::States;
-		if (files.empty())
-			ImGui::TextWrapped("%s", "There are no saves for this game yet.");
-		else
+		ImDrawList *dl;
+		float scale;
+		const MenuInput &input;
+		bool click;
+		ImVec2 pt(float x, float y) const { return {x * scale, y * scale}; }
+		bool hit(float x, float y, float w, float h) const
 		{
-			const float row_h = line * 1.5f;
-			const float wanted = (row_h + ImGui::GetStyle().ItemSpacing.y) * float(files.size());
-			const float list_h = std::max(row_h * 3.0f, std::min(wanted, card_height - line * 9.5f));
-			ImGui::BeginChild("files", ImVec2(full, list_h));
-			const float row_w = ImGui::GetContentRegionAvail().x;
-			for (int i = 0; i < int(files.size()); i++)
-			{
-				const SaveFile &f = files[size_t(i)];
-				const bool focused = i == file_row;
-				std::string value = f.detail;
-				if (focused && confirm_delete)
-					value = "A delete   B keep";
-				if (focused)
-				{
-					ImGui::PushStyleColor(ImGuiCol_Button, confirm_delete ? IM_COL32(160, 30, 30, 255) : kBlue);
-					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, confirm_delete ? IM_COL32(160, 30, 30, 255) : kBlue);
-					ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
-				}
-				ImGui::PushID(i);
-				const ImVec2 pos = ImGui::GetCursorScreenPos();
-				if (ImGui::Button(f.label.c_str(), ImVec2(row_w, row_h)) && !confirm_delete)
-				{
-					file_row = i;
-					MenuInput click;
-					click.accept = true;
-					pending_click = files_input(click);
-				}
-				if (ImGui::IsItemHovered() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) && !confirm_delete)
-					file_row = i;
-				const float vw = ImGui::CalcTextSize(value.c_str()).x;
-				ImGui::GetWindowDrawList()->AddText(
-				    ImVec2(pos.x + row_w - line * 0.6f - vw, pos.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f),
-				    focused ? IM_COL32_WHITE : (f.path.empty() ? IM_COL32(120, 120, 120, 255) : kBlue), value.c_str());
-				ImGui::PopID();
-				if (focused)
-				{
-					ImGui::PopStyleColor(3);
-					if (file_row != previous_file_row)
-						ImGui::SetScrollHereY();
-				}
-			}
-			previous_file_row = file_row;
-			ImGui::EndChild();
+			return click && input.mouse_x >= x * scale && input.mouse_x < (x+w)*scale &&
+			       input.mouse_y >= y * scale && input.mouse_y < (y+h)*scale;
 		}
-		ImGui::PushTextWrapPos(0.0f);
-		if (!message.empty())
-			ImGui::TextColored(kGrey, "%s", message.c_str());
-		else if (states)
-			ImGui::TextColored(kGrey, "%s", "Loading a state replaces the game's progress since then.");
-		else
-			ImGui::TextColored(kGrey, "%s",
-			                   "Deleting a cartridge save or Controller Pak takes effect when the game next starts; "
-			                   "until then the game keeps what it has loaded.");
-		ImGui::PopTextWrapPos();
-		ImGui::TextColored(kGrey, "%s", states ? "A load   B back" : "A delete   B back");
+		void box(float x, float y, float w, float h, ImU32 color, float radius = 0, float stroke = 0)
+		{
+			if (stroke)
+				dl->AddRect(pt(x,y), pt(x+w,y+h), color, radius*scale, 0, stroke*scale);
+			else
+				dl->AddRectFilled(pt(x,y), pt(x+w,y+h), color, radius*scale);
+		}
+		void text(float x, float y, float w, float size, ImU32 color, const std::string &s,
+		          float align = 0, bool tail = false)
+		{
+			ImFont *f = ImGui::GetFont();
+			float width = f->CalcTextSizeA(size, FLT_MAX, 0, s.c_str()).x;
+			if (width > w)
+			{
+				size = std::max(size * .78f, size * w / width);
+				width = f->CalcTextSizeA(size, FLT_MAX, 0, s.c_str()).x;
+			}
+			dl->PushClipRect(pt(x,y-size), pt(x+w,y+size), true);
+			dl->AddText(f, size*scale, pt(x+(tail ? w-width : std::max(0.f,w-width)*align, y-size*.5f),
+			            color, s.c_str());
+			dl->PopClipRect();
+		}
+	};
+
+	static constexpr ImU32 white = IM_COL32(244,247,255,255);
+	static constexpr ImU32 dim = IM_COL32(181,193,212,255);
+	static constexpr ImU32 blue = IM_COL32(111,199,255,255);
+	static constexpr ImU32 mint = IM_COL32(89,240,182,255);
+	static constexpr ImU32 line = IM_COL32(209,225,255,34);
+	static constexpr ImU32 panel = IM_COL32(17,26,41,255);
+
+	void card(Canvas &c, float x, float y, float w, float h)
+	{
+		c.box(x,y+8,w,h,IM_COL32(0,0,0,65),26);
+		c.box(x,y,w,h,panel,26);
+		c.box(x,y,w,h,IM_COL32(205,225,255,56),26,1);
 	}
 
-	int pending_click = 0;
-
-	void draw_settings(const MenuState &state, float line, float full, float card_height)
+	void focus(Canvas &c, float x, float y, float w, float h)
 	{
-		(void)state;
-		ImGuiIO &io = ImGui::GetIO();
-		if (sections.empty())
+		c.box(x,y,w,h,IM_COL32(41,75,103,230),13);
+		c.box(x,y,w,h,blue,13,2);
+	}
+
+	int draw_root(Canvas &c, float x, float y, float h, const MenuState &state, bool active)
+	{
+		card(c,x,y,438,h);
+		const float hero = h - 438;
+		if (logo && hero >= 160)
 		{
-			ImGui::TextWrapped("%s", "The emulator's settings could not be read.");
-			ImGui::TextColored(kGrey, "%s", "B back");
+			const float w = std::min(630.f, hero * 1.82f);
+			c.dl->PushClipRect(c.pt(x+2,y+2), c.pt(x+436,y+hero), true);
+			c.dl->AddImageRounded(ImTextureID(reinterpret_cast<uintptr_t>(&logo->get_view())),
+			                      c.pt(x+219-w/2,y+2), c.pt(x+219+w/2,y+2+w*.5625f),
+			                      {0,0}, {1,1}, IM_COL32_WHITE, 24*c.scale);
+			c.dl->AddRectFilledMultiColor(c.pt(x+2,y+hero*.89f),c.pt(x+436,y+hero),0,0,panel,panel);
+			c.dl->PopClipRect();
+		}
+		else
+		{
+			c.text(x,y+hero*.39f,438,34,white,"R E A L I T Y",.5f);
+			c.text(x,y+hero*.72f,438,17,blue,"NINTENDO 64",.5f);
+		}
+		const char *names[] = {"Resume game","Save state","Load state","Settings",
+		                       state.launched_by_arcadia ? "Return to library" : "Quit Reality"};
+		const ImWchar icons[] = {kIconPlay,kIconSave,kIconFolderOpen,kIconSettings,kIconBack};
+		int chosen = -1;
+		for (int i = 0; i < 5; ++i)
+		{
+			const float top = y + hero + 4 + 74*i + (i==4 ? 24 : 0);
+			if (i == 4) c.box(x+24,top-15,390,1,line);
+			if (item == i) focus(c,x+24,top,390,70);
+			c.text(x+44,top+35,36,25,item==i ? blue : dim,has_icons ? utf8(icons[i]) : ">",.5f);
+			c.text(x+94,top+35,270,25,white,names[i]);
+			if (i==3) c.text(x+370,top+35,35,24,blue,has_icons ? utf8(kIconChevronRight) : ">");
+			if (active && c.hit(x+24,top,390,70)) chosen = i;
+		}
+		return chosen;
+	}
+
+	void draw_setting(Canvas &c, const Row &r, float x, float y, float w, bool selected, std::string &hint)
+	{
+		const float mid = y+30;
+		if (r.command != Command::Setting)
+		{
+			const bool disabled = r.command == Command::Disc;
+			const char *name = disabled ? "Change disc" : r.command == Command::Screenshot ? "Screenshot" :
+			                   r.command == Command::Saves ? "Manage saves" : "Restart game";
+			ImWchar icon = disabled ? kIconLock : r.command == Command::Screenshot ? kIconCamera :
+			               r.command == Command::Saves ? kIconFolderOpen : kIconRestart;
+			c.text(x+22,mid,w-44,22,disabled ? IM_COL32(140,152,171,255) : white,label(icon,name));
+			c.text(x+w-230,mid,202,19,dim,disabled ? "Cartridge only" : ">",1);
+			if (selected)
+				hint = r.command == Command::Screenshot ? "Capture the game without this menu." :
+				       r.command == Command::Saves ? "Browse cartridge saves, Controller Pak files and save states." :
+				                                    "Reset the Nintendo 64. Unsaved progress will be lost.";
 			return;
 		}
-		const Section &sec = sections[size_t(section)];
-
-		// Section switcher: < LB   Video (1 of 12)   RB >
-		const std::string left = has_icons ? utf8(kIconChevronLeft) + " LB" : "< LB";
-		const std::string right = has_icons ? "RB " + utf8(kIconChevronRight) : "RB >";
-		char title[128];
-		std::snprintf(title, sizeof(title), "%s   (%d of %d)", sec.label.c_str(), section + 1, int(sections.size()));
-		const float arrow_w = line * 3.2f;
-		const float spacing = ImGui::GetStyle().ItemSpacing.x;
-		int page = 0;
-		if (ImGui::Button(left.c_str(), ImVec2(arrow_w, line * 1.6f)))
-			page = -1;
-		ImGui::SameLine();
-		ImGui::PushStyleColor(ImGuiCol_Button, kBlue);
-		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kBlue);
-		ImGui::PushStyleColor(ImGuiCol_ButtonActive, kBlue);
-		ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
-		ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-		ImGui::Button(title, ImVec2(std::max(1.0f, full - 2.0f * (arrow_w + spacing)), line * 1.6f));
-		ImGui::PopStyleVar();
-		ImGui::PopStyleColor(4);
-		ImGui::SameLine();
-		if (ImGui::Button(right.c_str(), ImVec2(arrow_w, line * 1.6f)))
-			page = 1;
-
-		// Rows: label on the left, value on the right.
-		const float row_h = line * 1.5f;
-		const float wanted = (row_h + ImGui::GetStyle().ItemSpacing.y) * float(sec.entries.size());
-		const float list_h = std::max(row_h * 3.0f, std::min(wanted, card_height - line * 12.5f));
-		ImGui::BeginChild("rows", ImVec2(full, list_h), ImGuiChildFlags_None, ImGuiWindowFlags_None);
-		const float row_w = ImGui::GetContentRegionAvail().x;
-		for (int i = 0; i < int(sec.entries.size()); i++)
+		const auto &s = sections[r.section];
+		const auto &e = s.entries[r.entry];
+		const bool editing = selected && mode != Mode::Browse;
+		const bool toggle = e.type == M64TYPE_BOOL && !read_only(e);
+		const std::string value = !editing ? value_text(s,e) : mode == Mode::EditText ? edit_text + "|" :
+		                          mode == Mode::CaptureKey ? "Press a key" : "Press a button";
+		const float split = w * (toggle ? .76f : .57f);
+		c.text(x+18,mid,33,21,dim,has_icons ? utf8(read_only(e) ? kIconLock :
+		       tab==3 ? kIconControllers : tab==2 ? kIconVolumeUp : kIconSettings) : "",.5f);
+		c.text(x+62,mid,split-68,22,white,entry_label(e));
+		if (toggle)
 		{
-			const Entry &e = sec.entries[size_t(i)];
-			const bool focused = i == row;
-			const bool locked = read_only(e);
-			std::string value = value_text(sec, e);
-			if (focused && mode == Mode::CapturePad)
-				value = "Press a button...";
-			else if (focused && mode == Mode::CaptureKey)
-				value = "Press a key...";
-			else if (focused && mode == Mode::EditText)
-				value = edit_text + "_";
-			if (locked && has_icons)
-				value = utf8(kIconLock) + " " + value;
-			if (focused)
+			const bool on = get_int(s,e)!=0;
+			c.text(x+split,mid,w-split-98,20,dim,value,1);
+			c.box(x+w-78,mid-14,54,28,on ? blue : IM_COL32(87,102,124,255),14);
+			c.dl->AddCircleFilled(c.pt(x+w-(on ? 39 : 63),mid),10*c.scale,on ? panel : white);
+		}
+		else
+		{
+			const bool arrows = !editing && !read_only(e) && control(e)!=Control::Key &&
+			                    (e.type!=M64TYPE_STRING || (e.spec && !e.spec->choices.empty()));
+			if (arrows)
 			{
-				ImGui::PushStyleColor(ImGuiCol_Button, kBlue);
-				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kBlue);
-				ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
+				c.text(x+split,mid,32,22,blue,"<",.5f);
+				c.text(x+w-51,mid,32,22,blue,">",.5f);
 			}
-			ImGui::PushID(i);
-			const ImVec2 pos = ImGui::GetCursorScreenPos();
-			if (ImGui::Button(entry_label(e).c_str(), ImVec2(row_w, row_h)) && mode == Mode::Browse)
+			c.text(x+split+34,mid,w-split-88,21,editing ? mint : white,value,.5f,editing && mode==Mode::EditText);
+		}
+		if (selected)
+		{
+			hint = read_only(e) ? "Set by Reality" : (e.spec && e.spec->live ? "Applies now" : "Next game");
+			hint += "   /   " + (e.spec && !e.spec->note.empty() ? e.spec->note : e.help.empty() ? e.key : e.help);
+		}
+	}
+	MenuAction draw_panel(Canvas &c, float x, float y, float w, float h, int slot)
+	{
+		card(c,x,y,w,h);
+		const bool files_page = page_kind != Page::Main;
+		const bool states = page_kind == Page::States;
+		const bool modal = confirm_delete || confirm_restart;
+		const bool browse = mode == Mode::Browse && !modal;
+		const char *title = !files_page ? "Settings" : states ? "Load state" : "Manage saves";
+		for (int j=0; j<4; ++j)
+		{
+			const ImU32 accents[] = {blue,mint,IM_COL32(255,206,97,255),IM_COL32(255,105,104,255)};
+			c.box(x+35+j*41,y,41,3,accents[j]);
+		}
+		c.text(x+38,y+54,w-125,38,white,label(files_page ? kIconFolderOpen : kIconSettings,title));
+		c.dl->AddCircle(c.pt(x+w-51,y+54),23*c.scale,line,32,2*c.scale);
+		c.text(x+w-75,y+52,48,26,white,"x",.5f);
+		if (browse && c.hit(x+w-78,y+26,54,56)) return MenuAction::Resume;
+
+		if (!files_page)
+		{
+			const char *names[] = {"General","Video","Audio","Controllers","Nintendo 64"};
+			const ImWchar icons[] = {kIconSettings,kIconFullscreen,kIconVolumeUp,kIconControllers,kIconSlot};
+			c.box(x,y+105,w,72,IM_COL32(0,0,0,32));
+			const float tw = (w-44)/5;
+			for (int j=0; j<5; ++j)
 			{
-				row = i;
-				activate(sec, e);
-			}
-			if (ImGui::IsItemHovered() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) &&
-			    mode == Mode::Browse)
-				row = i;
-			const float vw = ImGui::CalcTextSize(value.c_str()).x;
-			const float max_vw = row_w * 0.5f;
-			auto *dl = ImGui::GetWindowDrawList();
-			dl->PushClipRect(ImVec2(pos.x + row_w - max_vw - line * 0.6f, pos.y),
-			                 ImVec2(pos.x + row_w - line * 0.4f, pos.y + row_h), true);
-			dl->AddText(ImVec2(pos.x + row_w - line * 0.6f - std::min(vw, max_vw),
-			                   pos.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f),
-			            focused ? IM_COL32_WHITE : (locked ? IM_COL32(120, 120, 120, 255) : kBlue), value.c_str());
-			dl->PopClipRect();
-			ImGui::PopID();
-			if (focused)
-			{
-				ImGui::PopStyleColor(3);
-				if (row != previous_row)
-					ImGui::SetScrollHereY();
+				float tx = x+22+j*tw;
+				if (browse && c.hit(tx,y+105,tw,72)) select_tab(j);
+				if (j==tab)
+				{
+					c.box(tx+6,y+105,tw-12,72,IM_COL32(111,199,255,15));
+					c.box(tx+6,y+174,tw-12,3,blue);
+				}
+				c.text(tx+4,y+140,tw-8,21,j==tab ? blue : dim,tw>155 ? label(icons[j],names[j]) : names[j],.5f);
 			}
 		}
-		previous_row = row;
-		ImGui::EndChild();
+		auto &t = tabs[tab];
+		int &pos = files_page ? file_row : t.selected;
+		float &scroll = files_page ? file_scroll : t.scroll;
+		const int count = files_page ? int(files.size()) : int(t.rows.size());
+		const float top = y+(files_page ? 110 : 184), bottom = y+h-126;
+		const float area = bottom-top;
+		const float left = x+32, width = w-64;
+		auto heading = [&](int i) { return !files_page && (!i || t.rows[i].group != t.rows[i-1].group); };
+		float total=0;
+		for (int i=0; i<count; ++i)
+		{
+			float start=total;
+			if (heading(i)) total+=44;
+			total+=62;
+			if (i==pos && reveal)
+				scroll = std::max(total-area, std::min(scroll,start));
+		}
+		reveal=false;
+		if (browse) scroll -= c.input.wheel*75;
+		scroll=std::clamp(scroll,0.f,std::max(0.f,total-area));
+		if (total>area)
+			c.box(x+w-18,top+scroll*area/total,5,area*area/total,IM_COL32(129,159,189,146),3);
+		std::string hint = files_page ? (states ? "Loading replaces your current progress." :
+		                   "Cartridge and Controller Pak changes take effect on the next launch.") : "";
+		c.dl->PushClipRect(c.pt(x,top),c.pt(x+w,bottom),true);
+		float ry=top-scroll;
+		int clicked=-1;
+		if (!count)
+			c.text(left,top+46,width,22,dim,files_page ? "No saves for this game yet." : "No settings registered.");
+		for (int i=0; i<count; ++i)
+		{
+			if (heading(i))
+			{
+				auto group=t.rows[i].group;
+				for (char &ch : group) if (ch>='a' && ch<='z') ch-=32;
+				c.text(left+4,ry+22,width-8,18,mint,group);
+				ry+=44;
+			}
+			if (i==pos) focus(c,left,ry+1,width,59);
+			else c.box(left,ry+1,width,59,IM_COL32(255,255,255,9),9);
+			if (files_page)
+			{
+				c.text(left+20,ry+30,width*.6f-24,22,white,files[i].label);
+				c.text(left+width*.6f,ry+30,width*.4f-20,19,dim,files[i].detail,1);
+			}
+			else draw_setting(c,t.rows[i],left,ry,width,i==pos,hint);
+			if (browse && c.hit(left,ry,width,61) && c.hit(x,top,w,area) &&
+			    (files_page || t.rows[i].command != Command::Disc)) clicked=i;
+			ry+=62;
+		}
+		c.dl->PopClipRect();
+		c.box(x,y+h-122,w,1,line);
+		const std::string &help = message.empty() ? hint : message;
+		c.dl->PushClipRect(c.pt(left,y+h-117),c.pt(left+width,y+h-62),true);
+		c.dl->AddText(ImGui::GetFont(),17*c.scale,c.pt(left,y+h-111),message.empty()?dim:mint,
+		              help.c_str(),nullptr,width*c.scale);
+		c.dl->PopClipRect();
+		c.box(x,y+h-62,w,1,line);
+		std::string keys = files_page ? (states ? "A  Load       B  Back" : "A  Delete       B  Back") :
+		                   mode==Mode::EditText ? "Enter  Apply       Esc  Cancel" :
+		                   !browse ? "Guide / Esc  Cancel capture" :
+		                   w<750 ? "LB/RB  Tabs     D-pad  Move     A  Select     B  Back" :
+		                   "LB / RB   Tabs             D-pad   Navigate             A   Select             B   Back";
+		c.text(left,y+h-32,width,19,blue,keys,.5f);
+		if (modal)
+		{
+			c.box(x,y,w,h,IM_COL32(4,8,15,200),26);
+			float cy=y+h/2;
+			card(c,x+35,cy-112,w-70,224);
+			c.text(x+50,cy-58,w-100,25,white,confirm_restart ? "Restart game and lose unsaved progress?" :
+			       "Delete " + files[file_row].label + "?",.5f);
+			for (int i=0;i<2;i++)
+			{
+				float bw=(w-160)/2, bx=x+70+i*(bw+20);
+				if (destructive==bool(i)) focus(c,bx,cy,bw,70);
+				c.text(bx,cy+35,bw,23,white,i ? (confirm_restart ? "Restart" : "Delete") : "Cancel",.5f);
+				if (c.hit(bx,cy,bw,70)) return confirm(i!=0);
+			}
+		}
+		if (clicked>=0)
+		{
+			pos=clicked;
+			reveal=true;
+			message.clear();
+			MenuInput press;
+			press.accept=true;
+			if (files_page)
+				return files_input(press)==2 ? MenuAction::LoadState : MenuAction::None;
+			const auto &r=t.rows[pos];
+			if (r.command==Command::Setting)
+			{
+				const auto &e=sections[r.section].entries[r.entry];
+				if (e.type!=M64TYPE_BOOL && (e.type!=M64TYPE_STRING || (e.spec && !e.spec->choices.empty())))
+				{
+					press.left=c.hit(left+width*.57f,top,35,area);
+					press.right=c.hit(left+width-55,top,55,area);
+				}
+			}
+			return settings_input(press,slot);
+		}
+		return MenuAction::None;
+	}
 
-		// Help for the focused setting, in a fixed-height box so the card doesn't jump.
-		const Entry &e = sec.entries[size_t(std::clamp(row, 0, int(sec.entries.size()) - 1))];
-		std::string help = e.help;
-		if (e.spec && !e.spec->note.empty())
-			help = help.empty() ? e.spec->note : help + " " + e.spec->note;
-		if (!message.empty())
-			help = message;
-		const char *when = read_only(e) ? "Set by Reality."
-		                   : (e.spec && e.spec->live) ? "Applies now."
-		                                              : "Applies the next time a game starts.";
-		ImGui::BeginChild("help", ImVec2(full, line * 3.3f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextColored(kGrey, "%s %s  (%s: %s)", when, help.c_str(), sec.name.c_str(), e.key.c_str());
-		ImGui::PopTextWrapPos();
-		ImGui::EndChild();
+	MenuAction confirm(bool yes)
+	{
+		if (confirm_restart)
+		{
+			confirm_restart=false;
+			return yes ? MenuAction::Restart : MenuAction::None;
+		}
+		MenuInput press;
+		press.accept=yes;
+		press.cancel=!yes;
+		files_input(press);
+		reveal=true;
+		return MenuAction::None;
+	}
 
-		const char *hint = "A change   Left / right adjust   LB / RB section   B back";
-		if (mode == Mode::CapturePad)
-			hint = "Press a button or trigger   Back, Guide or Esc cancels";
-		else if (mode == Mode::CaptureKey)
-			hint = "Press a key   B, Guide or Esc cancels";
-		else if (mode == Mode::EditText)
-			hint = "Type, then Enter   Esc cancels";
-		ImGui::TextColored(kGrey, "%s", hint);
-
-		if (page != 0 && mode == Mode::Browse)
-			change_section(page);
+	void load_logo()
+	{
+		const auto path = std::filesystem::u8path(menu_fonts).parent_path().parent_path() / "branding" / "reality-menu.png";
+		std::ifstream file(path, std::ios::binary);
+		if (!file) return;
+		std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+		png_image image{};
+		image.version=PNG_IMAGE_VERSION;
+		if (!png_image_begin_read_from_memory(&image, bytes.data(), bytes.size())) return;
+		if (image.width!=1344 || image.height!=756)
+		{
+			png_image_free(&image);
+			return;
+		}
+		image.format=PNG_FORMAT_RGBA;
+		std::vector<unsigned char> pixels(PNG_IMAGE_SIZE(image));
+		if (!png_image_finish_read(&image,nullptr,pixels.data(),0,nullptr)) return;
+		auto info=Vulkan::ImageCreateInfo::immutable_2d_image(image.width,image.height,VK_FORMAT_R8G8B8A8_UNORM);
+		info.usage=VK_IMAGE_USAGE_SAMPLED_BIT;
+		info.initial_layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		Vulkan::ImageInitialData data={pixels.data(),0,0};
+		logo=device->create_image(info,&data);
 	}
 };
 
@@ -1278,6 +1435,7 @@ bool GameMenu::init(Vulkan::Device &device, const std::string &text_font, const 
 
 	ImGuiContext *previous = ImGui::GetCurrentContext();
 	d.context = ImGui::CreateContext();
+	d.load_logo();
 	ImGui::SetCurrentContext(d.context);
 	ImGuiIO &io = ImGui::GetIO();
 	io.IniFilename = nullptr;
@@ -1298,6 +1456,8 @@ void GameMenu::open()
 	impl->settings = false;
 	impl->page_kind = Impl::Page::Main;
 	impl->item = 0;
+	impl->confirm_restart = impl->confirm_delete = false;
+	impl->message.clear();
 }
 
 void GameMenu::close()
@@ -1331,234 +1491,93 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 	ImGuiContext *previous = ImGui::GetCurrentContext();
 	ImGui::SetCurrentContext(d.context);
 
-	// Settings pages: text about 1/36 of the output height. The game menu: Coppermine's
-	// sizes times its scale.
-	const float px = std::round(std::clamp(float(height) / 36.0f, 15.0f, 60.0f));
-	const float scale = std::max(1.0f, state.ui_scale);
+	// Collapse to a single card before shrinking below a readable scale.
+	const float fit = std::min(float(width)/590.f, float(height)/600.f);
+	const float scale = std::min(fit, std::max({.8f, float(height)/960.f, state.ui_scale*.82f}));
+	const float px = std::round(std::max(12.f,22.f*scale));
 	if (std::fabs(px - d.font_px) > 0.5f || std::fabs(scale - d.font_scale) > 0.01f)
 		d.build_fonts(px, scale);
 
 	ImGuiIO &io = ImGui::GetIO();
 	io.DisplaySize = ImVec2(float(width), float(height));
 	io.DeltaTime = std::max(seconds, 1.0f / 1000.0f);
-	if (input.mouse_valid)
-		io.AddMousePosEvent(input.mouse_x, input.mouse_y);
-	else
-		io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-	if (input.mouse_down != d.mouse_was_down)
-	{
-		io.AddMouseButtonEvent(0, input.mouse_down);
-		d.mouse_was_down = input.mouse_down;
-	}
-	if (input.wheel != 0.0f)
-		io.AddMouseWheelEvent(0.0f, input.wheel);
-
 	using Page = Impl::Page;
-	int chosen = -1;
-	bool close_requested = false;
 	MenuAction result = MenuAction::None;
-	if (d.open && d.settings)
+	const bool click = input.mouse_valid && input.mouse_down && !d.mouse_was_down;
+	d.mouse_was_down = input.mouse_down;
+	int chosen = -1;
+	if (d.open)
 	{
-		if (d.settings_input(input))
-			d.close_settings();
-	}
-	else if (d.open && d.page_kind != Page::Main)
-	{
-		const int r = d.files_input(input);
-		if (r == 2)
-			result = MenuAction::LoadState;
-		else if (r == 1)
-			d.page_kind = Page::Main;
-	}
-	else if (d.open)
-	{
-		if (input.up) d.move(0, -1);
-		if (input.down) d.move(0, 1);
-		if (input.left) d.move(-1, 0);
-		if (input.right) d.move(1, 0);
-		if (input.accept) chosen = d.item;
-		close_requested = input.cancel;
+		if (d.confirm_restart || d.confirm_delete)
+		{
+			if (input.cancel || input.accept)
+				result = d.confirm(!input.cancel && d.destructive);
+			else if (input.left || input.right)
+				d.destructive = input.right;
+		}
+		else if (d.page_kind != Page::Main)
+		{
+			const int r = d.files_input(input);
+			if (input.up || input.down) d.reveal = true;
+			if (r == 2) result = MenuAction::LoadState;
+			if (r == 1)
+			{
+				d.page_kind = Page::Main;
+				d.message.clear();
+				d.reveal = true;
+			}
+		}
+		else if (d.settings)
+			result = d.settings_input(input, state.slot);
+		else if (input.cancel)
+			result = MenuAction::Resume;
+		else if (input.up || input.down)
+			d.item = std::clamp(d.item + (input.up ? -1 : 1), 0, 4);
+		else if (input.accept)
+			chosen = d.item;
 	}
 
 	ImGui::NewFrame();
-	if (d.open && !d.settings && d.page_kind == Page::Main)
+	if (d.open)
 	{
-		// The Arcadia game menu, as Coppermine draws it (PopupMenu::Draw, RootPopupMenu).
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale, 12 * scale));
-		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * scale, 5 * scale));
-		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6 * scale);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * scale, 8 * scale));
-		ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
-		ImGui::PushStyleColor(ImGuiCol_WindowBg, kPaper);
-		ImGui::PushStyleColor(ImGuiCol_Text, kInk);
-		ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(238, 233, 226, 255));
-		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(210, 217, 250, 255));
-		ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(181, 193, 249, 255));
-		ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-		                        ImVec2(0.5f, 0.5f));
-		ImGui::SetNextWindowSize(ImVec2(std::max(1.0f, std::min(720.0f * scale, io.DisplaySize.x - 16.0f)), 0),
-		                         ImGuiCond_Always);
-		ImGui::SetNextWindowBgAlpha(0.98f);
-		ImGui::PushFont(d.caption);
-		if (ImGui::Begin("###PopupMenu", nullptr,
-		                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-		                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav))
+		Impl::Canvas c{ImGui::GetBackgroundDrawList(), scale, input, click};
+		const float w = width/scale, h = height/scale;
+		const bool panel = d.settings || d.page_kind != Page::Main;
+		const bool split = panel && w >= 1470;
+		const float card_h = std::min(792.f,h-32);
+		const float panel_w = std::min(966.f,w-32);
+		const float left = (w-(split ? 1438.f : panel ? panel_w : 438.f))/2;
+		const float top = (h-card_h)/2;
+		c.box(0,0,w,h,IM_COL32(6,12,24,212));
+		for (int j = -8; j <= 8; ++j)
+			c.dl->AddLine(c.pt(w/2+w*j*.14f,0),c.pt(w/2-w*j*.14f,h),IM_COL32(100,190,255,32));
+		for (float r=.92f; r>.12f; r*=.79f)
+			c.box(w*(1-r)/2,h*(1-r)/2,w*r,h*r,IM_COL32(100,190,255,32),0,1);
+
+		if (!panel || split)
 		{
-			const float panel_width = ImGui::GetContentRegionAvail().x;
-			const float gap = ImGui::GetStyle().ItemSpacing.x;
-			const float tile_width = (panel_width - gap) / 2.0f;
-
-			ImGui::PushFont(d.medium);
-			ImGui::TextUnformatted("Game menu");
-			ImGui::PopFont();
-			ImGui::SameLine();
-			const float close_width = ImGui::CalcTextSize("x").x + 2.0f * ImGui::GetStyle().FramePadding.x;
-			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - close_width));
-			if (ImGui::Button("x##CloseGameMenu"))
-				close_requested = true;
-			ImGui::TextColored(kGrey, "%s", state.launched_by_arcadia ? "ARCADIA / REALITY" : "REALITY");
-			ImGui::PushFont(d.tiles);
-			const float tile_height = ImGui::GetTextLineHeightWithSpacing() * 1.85f;
-			ImGui::PopFont();
-
-			auto tile = [&](int index, const std::string &label, float width, bool footer = false,
-			                bool disabled = false) {
-				ImGui::PushFont(d.tiles);
-				ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, footer ? 0.0f : 1.0f);
-				ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(179, 174, 165, 255));
-				const bool focused = d.item == index;
-				ImGui::PushStyleColor(ImGuiCol_Button, focused ? kBlue : kPaper);
-				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, focused ? kBlue : IM_COL32(226, 231, 252, 255));
-				ImGui::PushStyleColor(ImGuiCol_ButtonActive, kBlue);
-				ImGui::PushStyleColor(ImGuiCol_Text, focused ? IM_COL32_WHITE
-				                                     : footer ? kBlue
-				                                     : disabled ? IM_COL32(160, 156, 150, 255)
-				                                                : kInk);
-				if (disabled)
-				{
-					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kPaper);
-					ImGui::PushStyleColor(ImGuiCol_ButtonActive, kPaper);
-				}
-				ImGui::PushID(index);
-				const bool pressed = ImGui::Button(label.c_str(), ImVec2(width, tile_height)) && !disabled;
-				if (!disabled && ImGui::IsItemHovered() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f))
-					d.item = index;
-				ImGui::PopID();
-				ImGui::PopStyleColor(disabled ? 7 : 5);
-				ImGui::PopStyleVar();
-				ImGui::PopFont();
-				if (pressed)
-					chosen = index;
-			};
-
-			tile(TileResume, d.fa_label(kFaCirclePlay, "Resume game"), panel_width);
-			tile(TileSave, d.fa_label(kFaDownload, "Save state"), tile_width);
-			ImGui::SameLine();
-			tile(TileLoad, d.fa_label(kFaClockRotateLeft, "Load state"), tile_width);
-			tile(TileControllers, d.fa_label(kFaGamepad, "Controllers"), tile_width);
-			ImGui::SameLine();
-			tile(TileSettings, d.fa_label(kFaGears, "Settings"), tile_width);
-			tile(TileChangeDisc, d.fa_label(kFaCompactDisc, "Change disc"), tile_width, false, true);
-			ImGui::SameLine();
-			tile(TileScreenshot, d.fa_label(kFaCamera, "Screenshot"), tile_width);
-			tile(TileRestart, d.fa_label(kFaArrowsRotate, "Restart game"), tile_width);
-			ImGui::SameLine();
-			tile(TileManageSaves, d.fa_label(kFaFloppyDisk, "Manage saves"), tile_width);
-			ImGui::Spacing();
-			ImGui::Separator();
-			tile(kFooter, d.fa_label(kFaArrowLeft, state.launched_by_arcadia ? "Return to library" : "Quit Reality"),
-			     panel_width, true);
+			int hit = d.draw_root(c,left,top,card_h,state,!panel);
+			if (hit>=0) chosen=hit;
 		}
-		ImGui::End();
-		ImGui::PopFont();
-		ImGui::PopStyleColor(5);
-		ImGui::PopStyleVar(7);
-	}
-	else if (d.open)
-	{
-		// Reality's own pages: Settings, Load state, Manage saves.
-		ImGui::PushFont(d.body);
-		const float line = ImGui::GetTextLineHeightWithSpacing();
-		const float card_width = std::max(1.0f, std::min(line * 39.0f, io.DisplaySize.x - line));
-		const float card_height = std::max(1.0f, io.DisplaySize.y - line);
-		ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-		                        ImVec2(0.5f, 0.5f));
-		ImGui::SetNextWindowSizeConstraints(ImVec2(card_width, 0), ImVec2(card_width, card_height));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, line * 0.55f);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(line * 0.65f, line * 0.65f));
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(line * 0.45f, line * 0.4f));
-		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, line * 0.3f);
-		ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-		ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
-		ImGui::PushStyleColor(ImGuiCol_WindowBg, kPaper);
-		ImGui::PushStyleColor(ImGuiCol_ChildBg, kPaper);
-		ImGui::PushStyleColor(ImGuiCol_Text, kInk);
-		ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(179, 174, 165, 255));
-		ImGui::PushStyleColor(ImGuiCol_Button, kPaper);
-		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(226, 231, 252, 255));
-		ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(210, 218, 252, 255));
-		if (ImGui::Begin("Reality page###RealityPage", nullptr,
-		                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
-		                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
-		                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
-		                     ImGuiWindowFlags_NoScrollbar))
+		if (panel)
 		{
-			const char *title = d.settings ? "Settings" : d.page_kind == Page::States ? "Load state" : "Manage saves";
-			ImGui::TextUnformatted(title);
-			ImGui::SameLine();
-			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - line));
-			if (ImGui::SmallButton("x##ClosePage"))
-			{
-				if (d.settings)
-					d.close_settings();
-				else
-					d.page_kind = Page::Main;
-			}
-			ImGui::TextColored(kGrey, "%s", state.launched_by_arcadia ? "ARCADIA / REALITY" : "REALITY");
-			const float full = ImGui::GetContentRegionAvail().x;
-			if (d.settings)
-				d.draw_settings(state, line, full, card_height);
-			else
-				d.draw_files(line, full, card_height);
+			const auto action = d.draw_panel(c,left+(split ? 472 : 0),top,panel_w,card_h,state.slot);
+			if (result==MenuAction::None) result=action;
 		}
-		ImGui::End();
-		ImGui::PopStyleColor(7);
-		ImGui::PopStyleVar(6);
-		ImGui::PopFont();
-		if (d.pending_click == 2)
-			result = MenuAction::LoadState;
-		else if (d.pending_click == 1)
-			d.page_kind = Page::Main;
-		d.pending_click = 0;
 	}
 	ImGui::Render();
 	ImGui::SetCurrentContext(previous);
-
-	if (result != MenuAction::None)
-	{
-		d.page_kind = Page::Main;
-		return result;
-	}
-	if (close_requested && chosen < 0)
-	{
-		d.open = false;
-		return MenuAction::Resume;
-	}
+	if (result!=MenuAction::None) return result;
+	if (chosen>=0) d.item=chosen;
 	switch (chosen)
 	{
-	case TileResume: return MenuAction::Resume;
-	case TileSave: return MenuAction::SaveState;
-	case TileLoad: d.open_files_page(Page::States, state.slot); return MenuAction::None;
-	case TileControllers: d.open_settings("Input-Reality"); return MenuAction::None;
-	case TileSettings: d.open_settings(nullptr); return MenuAction::None;
-	case TileScreenshot: return MenuAction::Screenshot;
-	case TileRestart: return MenuAction::Restart;
-	case TileManageSaves: d.open_files_page(Page::Saves, state.slot); return MenuAction::None;
-	case kFooter: return MenuAction::Quit;
-	default: return MenuAction::None;
+	case 0: return MenuAction::Resume;
+	case 1: return MenuAction::SaveState;
+	case 2: d.open_files_page(Page::States,state.slot); break;
+	case 3: d.open_settings(); break;
+	case 4: return MenuAction::Quit;
 	}
+	return MenuAction::None;
 }
 
 int GameMenu::chosen_slot() const
@@ -1619,11 +1638,6 @@ void GameMenu::draw(Vulkan::CommandBuffer &cmd, const Vulkan::ImageView *game, u
 		const float x = (float(width) - w) * 0.5f, y = (float(height) - h) * 0.5f;
 		quad(*game, x, y, x + w, y + h, IM_COL32_WHITE);
 	}
-	// Coppermine leaves the game picture as it is behind the game menu; the busier
-	// Settings pages get a light veil so their text stays easy to read.
-	if (d.open && d.font_image && (d.settings || d.page_kind != Impl::Page::Main))
-		quad(d.font_image->get_view(), 0, 0, float(width), float(height), IM_COL32(0, 0, 0, 90));
-
 	if (data && data->TotalVtxCount > 0)
 	{
 		const ImVec2 scale(2.0f / data->DisplaySize.x, 2.0f / data->DisplaySize.y);
