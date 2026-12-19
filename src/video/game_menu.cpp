@@ -1105,7 +1105,7 @@ struct GameMenu::Impl
 				width = f->CalcTextSizeA(size, FLT_MAX, 0, s.c_str()).x;
 			}
 			dl->PushClipRect(pt(x,y-size), pt(x+w,y+size), true);
-			dl->AddText(f, size*scale, pt(x+(tail ? w-width : std::max(0.f,w-width)*align, y-size*.5f),
+			dl->AddText(f, size*scale, pt(x+(tail ? w-width : std::max(0.f,w-width)*align), y-size*.5f),
 			            color, s.c_str());
 			dl->PopClipRect();
 		}
