@@ -56,13 +56,21 @@ constexpr ImWchar kIconControllers = 0xea28; // sports_esports
 constexpr ImWchar kIconChevronLeft = 0xe5cb;
 constexpr ImWchar kIconChevronRight = 0xe5cc;
 constexpr ImWchar kIconLock = 0xe899;
+constexpr ImWchar kIconDisplay = 0xe30a;
+constexpr ImWchar kIconSync = 0xe627;
+constexpr ImWchar kIconCrop = 0xe3be;
+constexpr ImWchar kIconGrid = 0xe3ec;
+constexpr ImWchar kIconChip = 0xe322;
+constexpr ImWchar kIconTune = 0xe429;
 
 constexpr ImWchar kIconRanges[] = {
 	kIconPlay, kIconPlay, kIconSave, kIconSave, kIconFolderOpen, kIconFolderOpen, kIconSlot, kIconSlot,
 	kIconCamera, kIconCamera, kIconRestart, kIconRestart, kIconFullscreen, kIconFullscreen,
 	kIconVolumeUp, kIconVolumeUp, kIconVolumeOff, kIconVolumeOff, kIconFastForward, kIconFastForward,
 	kIconBack, kIconBack, kIconLogout, kIconLogout, kIconSettings, kIconSettings,
-	kIconControllers, kIconControllers, kIconChevronLeft, kIconChevronRight, kIconLock, kIconLock, 0,
+	kIconControllers, kIconControllers, kIconChevronLeft, kIconChevronRight, kIconLock, kIconLock,
+	kIconDisplay,kIconDisplay,kIconSync,kIconSync,kIconCrop,kIconCrop,kIconGrid,kIconGrid,
+	kIconChip,kIconChip,kIconTune,kIconTune,0,
 };
 
 std::string utf8(ImWchar cp)
@@ -567,8 +575,14 @@ struct GameMenu::Impl
 		return buf;
 	}
 
-	void changed(const Section &s, const Entry &e)
+	void write_value(const Section &s, const Entry &e, m64p_type type, const void *value)
 	{
+		if (config.set_parameter(s.handle, e.key.c_str(), type, value) != M64ERR_SUCCESS)
+		{
+			message = "Reality could not apply this value.";
+			return;
+		}
+		message.clear();
 		dirty = true;
 		if (config.changed)
 			config.changed(s.name, e.key);
@@ -579,27 +593,24 @@ struct GameMenu::Impl
 		if (e.type == M64TYPE_FLOAT)
 		{
 			const float f = float(v);
-			config.set_parameter(s.handle, e.key.c_str(), M64TYPE_FLOAT, &f);
+			write_value(s, e, M64TYPE_FLOAT, &f);
 		}
 		else
-			config.set_parameter(s.handle, e.key.c_str(), e.type == M64TYPE_BOOL ? M64TYPE_BOOL : M64TYPE_INT, &v);
-		changed(s, e);
+			write_value(s, e, e.type == M64TYPE_BOOL ? M64TYPE_BOOL : M64TYPE_INT, &v);
 	}
 
 	void set_float(const Section &s, const Entry &e, float v)
 	{
 		if (e.type != M64TYPE_FLOAT)
 			return set_int(s, e, int(std::lround(v)));
-		config.set_parameter(s.handle, e.key.c_str(), M64TYPE_FLOAT, &v);
-		changed(s, e);
+		write_value(s, e, M64TYPE_FLOAT, &v);
 	}
 
 	void set_string(const Section &s, const Entry &e, const std::string &v)
 	{
 		if (e.type == M64TYPE_STRING)
 		{
-			config.set_parameter(s.handle, e.key.c_str(), M64TYPE_STRING, v.c_str());
-			changed(s, e);
+			write_value(s, e, M64TYPE_STRING, v.c_str());
 		}
 		else if (e.type == M64TYPE_FLOAT)
 			set_float(s, e, std::strtof(v.c_str(), nullptr));
@@ -664,7 +675,7 @@ struct GameMenu::Impl
 		if (e.type == M64TYPE_FLOAT)
 			set_float(s, e, float(std::round(v * 1000.0) / 1000.0));
 		else
-			set_int(s, e, int(std::lround(v)));
+			set_int(s, e, int(std::lround(std::clamp(v, double(INT_MIN), double(INT_MAX)))));
 	}
 
 	// A / Enter: toggle, next choice, or start capturing / typing.
@@ -771,6 +782,21 @@ struct GameMenu::Impl
 		std::stable_sort(video.begin(), video.end(), [&](const Row &a, const Row &b) { return rank(a) < rank(b); });
 		for (auto &t : tabs)
 			t.selected = std::clamp(t.selected, 0, std::max(0, int(t.rows.size()) - 1));
+		if (config.coverage)
+		{
+			int registered = 0, mapped = 0;
+			for (int si = 0; si < int(sections.size()); ++si)
+			{
+				std::vector<bool> seen(sections[si].entries.size());
+				for (const auto &t : tabs)
+					for (const auto &r : t.rows)
+						if (r.section == si && r.command == Command::Setting)
+							seen[r.entry] = true;
+				registered += int(seen.size());
+				mapped += int(std::count(seen.begin(), seen.end(), true));
+			}
+			config.coverage(mapped, registered);
+		}
 		settings = reveal = true;
 		mode = Mode::Browse;
 		message.clear();
@@ -904,7 +930,6 @@ struct GameMenu::Impl
 					else set_float(sec, e, float(v));
 				}
 				else set_string(sec, e, edit_text);
-				message.clear();
 				mode = Mode::Browse;
 			}
 			else if (in.cancel)
@@ -1069,7 +1094,10 @@ struct GameMenu::Impl
 				}
 			}
 			else
-				confirm_delete = true, destructive = false;
+			{
+				confirm_delete = true;
+				destructive = false;
+			}
 		}
 		return 0;
 	}
@@ -1167,6 +1195,21 @@ struct GameMenu::Impl
 		return chosen;
 	}
 
+	ImWchar setting_icon(const Entry &e) const
+	{
+		if (read_only(e)) return kIconLock;
+		if (tab == 3) return kIconControllers;
+		if (tab == 2) return e.key == "Mute" ? kIconVolumeOff : kIconVolumeUp;
+		if (tab == 4) return kIconChip;
+		if (e.key == "CurrentStateSlot") return kIconSave;
+		if (e.key == "VSync") return kIconSync;
+		if (e.key == "CropOverscan") return kIconCrop;
+		if (e.key == "DownscaleSteps") return kIconGrid;
+		if (e.key == "VIFilters") return kIconSlot;
+		if (e.key == "Upscale" || e.key == "Fullscreen") return kIconFullscreen;
+		return tab == 1 ? kIconDisplay : kIconTune;
+	}
+
 	void draw_setting(Canvas &c, const Row &r, float x, float y, float w, bool selected, std::string &hint)
 	{
 		const float mid = y+30;
@@ -1192,8 +1235,7 @@ struct GameMenu::Impl
 		const std::string value = !editing ? value_text(s,e) : mode == Mode::EditText ? edit_text + "|" :
 		                          mode == Mode::CaptureKey ? "Press a key" : "Press a button";
 		const float split = w * (toggle ? .76f : .57f);
-		c.text(x+18,mid,33,21,dim,has_icons ? utf8(read_only(e) ? kIconLock :
-		       tab==3 ? kIconControllers : tab==2 ? kIconVolumeUp : kIconSettings) : "",.5f);
+		c.text(x+18,mid,33,21,dim,has_icons ? utf8(setting_icon(e)) : "",.5f);
 		c.text(x+62,mid,split-68,22,white,entry_label(e));
 		if (toggle)
 		{
@@ -1232,7 +1274,9 @@ struct GameMenu::Impl
 			const ImU32 accents[] = {blue,mint,IM_COL32(255,206,97,255),IM_COL32(255,105,104,255)};
 			c.box(x+35+j*41,y,41,3,accents[j]);
 		}
-		c.text(x+38,y+54,w-125,38,white,label(files_page ? kIconFolderOpen : kIconSettings,title));
+		if (has_icons)
+			c.text(x+38,y+54,46,35,blue,utf8(files_page ? kIconFolderOpen : kIconSettings),.5f);
+		c.text(x+(has_icons ? 98 : 38),y+54,w-185,40,white,title);
 		c.dl->AddCircle(c.pt(x+w-51,y+54),23*c.scale,line,32,2*c.scale);
 		c.text(x+w-75,y+52,48,26,white,"x",.5f);
 		if (browse && c.hit(x+w-78,y+26,54,56)) return MenuAction::Resume;
@@ -1240,7 +1284,7 @@ struct GameMenu::Impl
 		if (!files_page)
 		{
 			const char *names[] = {"General","Video","Audio","Controllers","Nintendo 64"};
-			const ImWchar icons[] = {kIconSettings,kIconFullscreen,kIconVolumeUp,kIconControllers,kIconSlot};
+			const ImWchar icons[] = {kIconTune,kIconDisplay,kIconVolumeUp,kIconControllers,kIconChip};
 			c.box(x,y+105,w,72,IM_COL32(0,0,0,32));
 			const float tw = (w-44)/5;
 			for (int j=0; j<5; ++j)
@@ -1259,7 +1303,7 @@ struct GameMenu::Impl
 		int &pos = files_page ? file_row : t.selected;
 		float &scroll = files_page ? file_scroll : t.scroll;
 		const int count = files_page ? int(files.size()) : int(t.rows.size());
-		const float top = y+(files_page ? 110 : 184), bottom = y+h-126;
+		const float top = y+(files_page ? 110 : 184), bottom = y+h-146;
 		const float area = bottom-top;
 		const float left = x+32, width = w-64;
 		auto heading = [&](int i) { return !files_page && (!i || t.rows[i].group != t.rows[i-1].group); };
@@ -1273,7 +1317,20 @@ struct GameMenu::Impl
 				scroll = std::max(total-area, std::min(scroll,start));
 		}
 		reveal=false;
-		if (browse) scroll -= c.input.wheel*75;
+		if (browse && c.input.wheel != 0)
+		{
+			// Keep controller focus visible after switching from the mouse.
+			const int step = c.input.wheel > 0 ? -1 : 1;
+			for (int n=0; n<count && n<std::abs(c.input.wheel); ++n)
+			{
+				int next = pos + step;
+				if (!files_page && next >= 0 && next < count && t.rows[next].command == Command::Disc)
+					next += step;
+				if (next >= 0 && next < count) pos = next;
+			}
+			reveal = true;
+			message.clear();
+		}
 		scroll=std::clamp(scroll,0.f,std::max(0.f,total-area));
 		if (total>area)
 			c.box(x+w-18,top+scroll*area/total,5,area*area/total,IM_COL32(129,159,189,146),3);
@@ -1306,10 +1363,10 @@ struct GameMenu::Impl
 			ry+=62;
 		}
 		c.dl->PopClipRect();
-		c.box(x,y+h-122,w,1,line);
+		c.box(x,y+h-142,w,1,line);
 		const std::string &help = message.empty() ? hint : message;
-		c.dl->PushClipRect(c.pt(left,y+h-117),c.pt(left+width,y+h-62),true);
-		c.dl->AddText(ImGui::GetFont(),17*c.scale,c.pt(left,y+h-111),message.empty()?dim:mint,
+		c.dl->PushClipRect(c.pt(left,y+h-137),c.pt(left+width,y+h-62),true);
+		c.dl->AddText(ImGui::GetFont(),18*c.scale,c.pt(left,y+h-129),message.empty()?dim:mint,
 		              help.c_str(),nullptr,width*c.scale);
 		c.dl->PopClipRect();
 		c.box(x,y+h-62,w,1,line);
@@ -1318,7 +1375,8 @@ struct GameMenu::Impl
 		                   !browse ? "Guide / Esc  Cancel capture" :
 		                   w<750 ? "LB/RB  Tabs     D-pad  Move     A  Select     B  Back" :
 		                   "LB / RB   Tabs             D-pad   Navigate             A   Select             B   Back";
-		c.text(left,y+h-32,width,19,blue,keys,.5f);
+		if (modal) keys = "Left / right   Choose        A   Confirm        B   Cancel";
+		c.text(left,y+h-32,width,20,blue,keys,.5f);
 		if (modal)
 		{
 			c.box(x,y,w,h,IM_COL32(4,8,15,200),26);
@@ -1556,10 +1614,19 @@ MenuAction GameMenu::update(const MenuInput &input, const MenuState &state, unsi
 
 		if (!panel || split)
 		{
-			int hit = d.draw_root(c,left,top,card_h,state,!panel);
-			if (hit>=0) chosen=hit;
+			const bool active = !d.confirm_restart && !d.confirm_delete && d.mode == Mode::Browse;
+			int hit = d.draw_root(c,left,top,card_h,state,active);
+			if (hit >= 0)
+			{
+				if (d.settings) d.close_settings();
+				if (!d.settings)
+				{
+					d.page_kind = Page::Main;
+					chosen = hit;
+				}
+			}
 		}
-		if (panel)
+		if (panel && chosen < 0)
 		{
 			const auto action = d.draw_panel(c,left+(split ? 472 : 0),top,panel_w,card_h,state.slot);
 			if (result==MenuAction::None) result=action;

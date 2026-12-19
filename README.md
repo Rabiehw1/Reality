@@ -94,8 +94,8 @@ per press; left / right change a value; A toggles, picks the next
 choice, or waits for a controller button, trigger or key to bind; numbers and text can be
 typed. Each setting shows its description and whether it applies now (video filters, vsync,
 volume, buttons, deadzone, state slot...) or from the next game. Changes are saved to
-`reality.cfg`, which Arcadia edits too. **Controllers** opens Settings at the
-controller group.
+`reality.cfg`. **Settings → Controllers** includes all four ports and their bindings.
+Settings unique to Reality remain available in-game without adding controls to Arcadia.
 
 | Hotkey | Pad | Keyboard |
 |---|---|---|

@@ -87,6 +87,8 @@ struct ConfigApi
 	std::function<std::string(int)> key_name;
 	// Called after a setting changes, so the emulator can apply it straight away.
 	std::function<void(const std::string &section, const std::string &key)> changed;
+	// Counts only. Never write player settings or their values to the log.
+	std::function<void(int mapped, int registered)> coverage;
 };
 
 class GameMenu

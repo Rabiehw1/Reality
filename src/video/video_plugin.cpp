@@ -803,6 +803,10 @@ void connect_settings(Renderer &r)
 	api.set_parameter = ConfigSetParameter;
 	api.get_help = ConfigGetParameterHelp;
 	api.save_file = ConfigSaveFile;
+	api.coverage = [](int mapped, int registered) {
+		log_message(mapped == registered && registered ? M64MSG_INFO : M64MSG_WARNING,
+		            "menu settings mapped: %d/%d", mapped, registered);
+	};
 	api.key_name = [](int keysym) -> std::string {
 		const SDL_Scancode sc = SDL_Scancode(sdl_keysym2scancode(uint16_t(keysym)));
 		if (sc == SDL_SCANCODE_UNKNOWN || sc >= SDL_NUM_SCANCODES)
