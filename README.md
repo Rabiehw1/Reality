@@ -131,3 +131,11 @@ and reports how close each frame is.
 
 `external/` holds unmodified copies of the upstream projects at the commits listed in
 `external/UPSTREAM.txt`, each under its own licence.
+
+## TV controller and disconnect checks
+
+A game started with Arcadia's profile and log arguments listens for a process-specific Windows pause event. Reality opens the existing emulator menu after Power On, leaving the game stopped until Resume. The input plugin handles controller replacement during gameplay and inside the paused menu. A launch-only fullscreen override stays separate from the saved desktop preference.
+
+- Build the optional `reality-tv-controllers` target and run it from the same folder as the built DLLs and data. The test disables physical SDL backends for its own process, attaches two virtual controllers, removes the first and checks that its replacement works without moving the second.
+- In PowerShell 7 run `./tools/test-tv-pause.ps1 -Reality <exe> -Game <rom>`. Repeat with `-Fullscreen -Opening <power-on.mp4>`. Use Mario Kart 64 or another game that starts without prompts. The test uses a temporary profile, posts keys to its own SDL window, and checks the emulated VI counter around two pauses, an audio edit, display preferences and a clean return. By default the test sends the Windows event directly. An optional `-PauseSender` can point to Arcadia's built `arcadia-tv-tests.exe` to perform the launcher side of the check.
+- On a TV, repeat with the physical controller and a true disconnect. Verify the player slot, a single menu open and explicit Resume after reconnect.

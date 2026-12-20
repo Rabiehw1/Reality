@@ -777,7 +777,19 @@ int main(int argc, char **argv)
 		ConfigSaveFile();
 	set_bool("Video-Reality", "Headless", g_test.headless);
 	set_bool("Audio-Reality", "Silent", g_test.headless);
-	if (fullscreen >= 0)
+	// Open a replacement virtual pad even when the video plugin owns the
+	// paused menu and the core is not asking for input.
+	using RefreshControllers = void (CALL *)();
+	using SetRefresh = void (CALL *)(RefreshControllers);
+	if (auto set_refresh = (SetRefresh)get_proc(plugins[0].handle, "RealitySetControllerRefresh"))
+		set_refresh((RefreshControllers)get_proc(plugins[2].handle, "RealityRefreshControllers"));
+
+	// Saving an unrelated menu edit writes the whole config. Pass the
+	// temporary TV/window override to video without editing the profile.
+	using SetFullscreen = void (CALL *)(int);
+	if (auto set_mode = (SetFullscreen)get_proc(plugins[0].handle, "RealitySetStartupFullscreen"))
+		set_mode(fullscreen);
+	else if (fullscreen >= 0)
 		set_bool("Video-Reality", "Fullscreen", fullscreen != 0);
 	if (upscale > 0)
 		set_int("Video-Reality", "Upscale", upscale);

@@ -35,3 +35,9 @@ include(cmake/rsp.cmake)
 include(cmake/video.cmake)
 include(cmake/audio_input.cmake)
 include(cmake/frontend.cmake)
+
+# Optional Windows hotplug check. Test executables stay out of the release build.
+add_executable(reality-tv-controllers EXCLUDE_FROM_ALL tools/test-tv-controllers.cpp)
+target_include_directories(reality-tv-controllers PRIVATE external/mupen64plus-core/src/api)
+target_link_libraries(reality-tv-controllers PRIVATE SDL2::SDL2)
+add_dependencies(reality-tv-controllers reality)

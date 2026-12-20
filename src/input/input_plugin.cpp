@@ -19,6 +19,7 @@
 #include "voice_recognition.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -77,6 +78,8 @@ bool g_game_uses_controller_pak = false;
 bool g_voice_recognition = false;
 bool g_voice_error_logged = false;
 bool g_rumbling[kPorts] = {};
+bool g_shortcut_armed[kPorts] = {true, true, true, true};
+std::atomic<bool> g_pads_changed{false};
 
 void log_message(int level, const char *fmt, ...)
 {
@@ -152,16 +155,28 @@ void load_settings()
 	}
 }
 
+// SDL may call an event watch from another thread. Only the emulation
+// thread, including its paused menu loop, owns the controller handles.
+int SDLCALL controller_change(void *, SDL_Event *event)
+{
+	if (event->type == SDL_CONTROLLERDEVICEADDED || event->type == SDL_CONTROLLERDEVICEREMOVED)
+		g_pads_changed.store(true);
+	return 1;
+}
+
 void open_pads()
 {
 	if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER))
 		SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
-	for (auto &p : g_pads)
+	for (int port = 0; port < kPorts; ++port)
 	{
+		auto &p = g_pads[port];
 		if (p && !SDL_GameControllerGetAttached(p))
 		{
 			SDL_GameControllerClose(p);
 			p = nullptr;
+			g_rumbling[port] = false;
+			g_shortcut_armed[port] = true;
 		}
 	}
 	for (int i = 0; i < SDL_NumJoysticks(); i++)
@@ -176,7 +191,7 @@ void open_pads()
 			continue;
 		for (int port = 0; port < kPorts; port++)
 		{
-			if (!g_pads[port] && g_port[port] != Port::Disconnected)
+			if (!g_pads[port] && g_port[port] != Port::Disconnected && !(port == 3 && g_voice_recognition))
 			{
 				g_pads[port] = SDL_GameControllerOpen(i);
 				if (g_pads[port])
@@ -210,9 +225,9 @@ bool held(SDL_GameController *p, const Binding &b)
 
 // Back + left/right bumper saves/loads the state (Back + Start opens the game menu,
 // which the video plugin handles). While Back is held the pad sends nothing to the game.
-bool hotkeys(SDL_GameController *p)
+bool hotkeys(int port, SDL_GameController *p)
 {
-	static bool armed = true;
+	auto &armed = g_shortcut_armed[port];
 	if (!SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_BACK))
 	{
 		armed = true;
@@ -236,7 +251,7 @@ bool hotkeys(SDL_GameController *p)
 
 void read_pad(int port, SDL_GameController *p, BUTTONS &b)
 {
-	if (hotkeys(p))
+	if (hotkeys(port, p))
 		return;
 	const Binding *k = g_bind[port];
 	b.A_BUTTON |= held(p, k[A]);
@@ -319,11 +334,20 @@ EXPORT m64p_error CALL PluginStartup(m64p_dynlib_handle core, void *ctx, void (*
 	if (!g_open_section || !g_get_string || !g_get_float || !g_get_bool || !g_default_string || !g_default_float)
 		return M64ERR_INCOMPATIBLE;
 	load_settings();
+	SDL_AddEventWatch(controller_change, nullptr);
 	return M64ERR_SUCCESS;
+}
+
+EXPORT void CALL RealityRefreshControllers(void)
+{
+	if (g_pads_changed.exchange(false))
+		open_pads();
 }
 
 EXPORT m64p_error CALL PluginShutdown(void)
 {
+	SDL_DelEventWatch(controller_change, nullptr);
+	g_pads_changed.store(false);
 	for (auto &p : g_pads)
 	{
 		if (p)

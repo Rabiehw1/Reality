@@ -129,6 +129,7 @@ struct Settings
 	bool super_sampled_dither = true;
 	bool synchronous_rdp = true;
 } g_settings;
+int startup_fullscreen = -1; // A TV launch must not change the saved desktop preference.
 
 void load_settings()
 {
@@ -169,7 +170,7 @@ void load_settings()
 	                     "Wait for the GPU when a game syncs the graphics chip (accurate; off is faster but "
 	                     "breaks games that read their own frames)");
 	g_settings.headless = ConfigGetParamBool(g_config, "Headless");
-	g_settings.fullscreen = ConfigGetParamBool(g_config, "Fullscreen");
+	g_settings.fullscreen = startup_fullscreen < 0 ? ConfigGetParamBool(g_config, "Fullscreen") : startup_fullscreen != 0;
 	g_settings.window_width = std::max(320, ConfigGetParamInt(g_config, "WindowWidth"));
 	g_settings.window_height = std::max(240, ConfigGetParamInt(g_config, "WindowHeight"));
 	int up = ConfigGetParamInt(g_config, "Upscale");
@@ -198,6 +199,7 @@ void load_settings()
 // what the plugin is busy with right now (nullptr when it is not inside a call).
 std::atomic<unsigned> g_activity{0};
 std::atomic<bool> g_menu_open{false};
+void (CALL *refresh_controllers)() = nullptr;
 std::atomic<const char *> g_busy{nullptr};
 std::atomic<unsigned> g_last_command{0xffffffffu};
 
@@ -309,6 +311,36 @@ public:
 	unsigned height = 720;
 };
 
+// A request means "show the paused menu", never "toggle". The event lives
+// exactly as long as this renderer. No synthetic keyboard or Guide input.
+class TvPauseRequest
+{
+	HANDLE event = nullptr;
+
+public:
+	TvPauseRequest() = default;
+	TvPauseRequest(const TvPauseRequest &) = delete;
+	TvPauseRequest &operator=(const TvPauseRequest &) = delete;
+	~TvPauseRequest() { if (event) CloseHandle(event); }
+
+	bool listen()
+	{
+		const auto name = L"Local\\Arcadia.GameMenu.Pause.v1." + std::to_wstring(GetCurrentProcessId());
+		event = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
+		if (event && GetLastError() == ERROR_ALREADY_EXISTS)
+		{
+			CloseHandle(event);
+			event = nullptr;
+		}
+		return event != nullptr;
+	}
+
+	bool consume() const
+	{
+		return event && WaitForSingleObject(event, 0) == WAIT_OBJECT_0;
+	}
+};
+
 struct Renderer
 {
 	std::unique_ptr<CoreWSIPlatform> platform;
@@ -321,6 +353,7 @@ struct Renderer
 
 	// The in-game menu and the picture it is drawn over.
 	std::unique_ptr<Reality::GameMenu> menu;
+	TvPauseRequest tv_pause;
 	bool menu_ready = false;
 	bool menu_failed = false;
 	Vulkan::ImageHandle shown;
@@ -825,7 +858,7 @@ void run_menu(Renderer &r)
 	if (!init_menu(r))
 		return;
 	connect_settings(r);
-	log_message(M64MSG_INFO, "game menu opened");
+	log_message(M64MSG_INFO, "game menu opened at VI %u", g_vi_count);
 
 	// The core's own key handling (F5 saves, F7 loads...) is switched off while the
 	// menu is up, so Esc can close the menu and keys can be captured as hotkeys.
@@ -846,6 +879,12 @@ void run_menu(Renderer &r)
 	bool quit = false;
 	while (r.menu->is_open())
 	{
+		// The normal game loop is suspended. A reconnect must be able to
+		// operate Resume even when the old virtual pad no longer exists.
+		if (refresh_controllers) refresh_controllers();
+		// Consume repeated requests here so Resume cannot reopen the menu.
+		if (r.tv_pause.consume())
+			log_message(M64MSG_INFO, "TV disconnected with game menu already open");
 		Reality::MenuInput in;
 		auto direction = [&](int dir) {
 			switch (dir)
@@ -919,7 +958,11 @@ void run_menu(Renderer &r)
 				}
 				break;
 			}
-			case SDL_CONTROLLERDEVICEREMOVED: in.disconnected = true; break;
+			case SDL_CONTROLLERDEVICEREMOVED:
+				stick_x = stick_y = 0;
+				trigger_down[0] = trigger_down[1] = false;
+				in.disconnected = true;
+				break;
 			case SDL_CONTROLLERAXISMOTION:
 				if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
 				{
@@ -1049,7 +1092,7 @@ void run_menu(Renderer &r)
 	case Reality::MenuAction::Quit: CoreDoCommand(M64CMD_STOP, 0, nullptr); break;
 	default: break;
 	}
-	log_message(M64MSG_INFO, "game menu closed");
+	log_message(M64MSG_INFO, "game menu closed at VI %u", g_vi_count);
 }
 
 // Length of each RDP command in 64-bit words, by command id.
@@ -1234,6 +1277,16 @@ EXPORT int CALL InitiateGFX(GFX_INFO info)
 	return 1;
 }
 
+EXPORT void CALL RealitySetControllerRefresh(void (CALL *refresh)())
+{
+	refresh_controllers = refresh;
+}
+
+EXPORT void CALL RealitySetStartupFullscreen(int mode)
+{
+	startup_fullscreen = mode;
+}
+
 EXPORT void CALL RealitySetPowerOn(const wchar_t *movie, uintptr_t cover, int *cancelled)
 {
 	startup_movie = movie;
@@ -1254,6 +1307,8 @@ EXPORT int CALL RomOpen(void)
 	}
 	g_renderer = std::make_unique<Renderer>();
 	auto &r = *g_renderer;
+	if (!g_settings.headless && launched_by_arcadia() && !r.tv_pause.listen())
+		log_message(M64MSG_WARNING, "TV pause event unavailable");
 	const bool ok = g_settings.headless ? init_headless(r) : init_windowed(r);
 	if (!ok || !create_processor(r))
 	{
@@ -1388,7 +1443,13 @@ EXPORT void CALL UpdateScreen(void)
 		}
 		if (!opening && !(startup_cancelled && *startup_cancelled))
 		{
-			if (menu_requested())
+			if (refresh_controllers) refresh_controllers();
+			// Keep a request pending through Power On. Always sample local
+			// buttons as well, so a simultaneous press cannot retrigger later.
+			const bool pause = r.tv_pause.consume();
+			if (pause)
+				log_message(M64MSG_INFO, "TV disconnected, opening game menu");
+			if (menu_requested() || pause)
 				run_menu(r);
 			else if (!r.fast_forward || (r.skipped++ % 4) == 0)
 				present(r, image);
