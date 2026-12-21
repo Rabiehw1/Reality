@@ -703,6 +703,7 @@ int main(int argc, char **argv)
 	logf("game: %s", session::utf8(rom_path).c_str());
 
 	if (tv_pad::private_session()) {
+		SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
 		SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 		SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
 	}
