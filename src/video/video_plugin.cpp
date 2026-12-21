@@ -46,7 +46,7 @@
 #include "../startup_gate.h"
 #include <SDL_syswm.h>
 #include "../../shared/tv_pad.h"
-#include "../../shared/private_display.h"
+#include "../../shared/tv_window.h"
 #include <SDL_vulkan.h>
 
 #include <windows.h>
@@ -229,6 +229,7 @@ SDL_Window *game_window()
 bool window_can_present()
 {
 	SDL_Window *w = game_window();
+	if (tv_pad::private_session()) private_tv::follow_display(w);
 	if (!w)
 		return true;
 	if (SDL_GetWindowFlags(w) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))
@@ -1570,7 +1571,7 @@ EXPORT void CALL ResizeVideoOutput(int width, int height)
 	if (g_renderer && g_renderer->platform && width > 0 && height > 0)
 	{
 		g_renderer->platform->set_size(unsigned(width), unsigned(height));
-		if (VidExt_ResizeWindow)
+		if (!tv_pad::private_session() && VidExt_ResizeWindow)
 			VidExt_ResizeWindow(width, height);
 	}
 }
