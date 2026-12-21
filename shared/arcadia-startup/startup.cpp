@@ -14,6 +14,8 @@
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 #include <SDL.h>
+#include "../tv_sound.h"
+#include "../tv_pad.h"
 
 namespace arcadia::startup {
 namespace fs = std::filesystem;
@@ -102,9 +104,12 @@ bool sample(IMFSourceReader* reader, DWORD id, Bytes& out, bool& end)
 }
 
 struct Audio {
+	tv_pcm::sink tv;
+	bool pending() { return device ? SDL_GetQueuedAudioSize(device) != 0 : tv.queued() > 0; }
 	SDL_AudioDeviceID device = 0;
 	~Audio() { close(); }
 	void close() {
+		tv.stop();
 		if (device) {
 			SDL_ClearQueuedAudio(device);
 			SDL_CloseAudioDevice(device);
@@ -118,11 +123,12 @@ struct Audio {
 		spec.format = AUDIO_S16LSB;
 		spec.channels = 2;
 		spec.samples = 512;
-		device = SDL_OpenAudioDevice(nullptr, 0, &spec, nullptr, 0);
-		if (!device) return false;
 		Bytes scaled(pcm.size());
 		SDL_MixAudioFormat(scaled.data(), pcm.data(), spec.format, Uint32(pcm.size()),
 						   std::min(volume, 100) * SDL_MIX_MAXVOLUME / 100);
+		if (tv_pcm::enabled()) return tv.start(rate) && tv.put(scaled.data(), int(scaled.size()));
+		device = SDL_OpenAudioDevice(nullptr, 0, &spec, nullptr, 0);
+		if (!device) return false;
 		if (SDL_QueueAudio(device, scaled.data(), Uint32(scaled.size())) < 0) return false;
 		SDL_PauseAudioDevice(device, 0);
 		return true;
@@ -135,7 +141,7 @@ struct Controls {
 	bool skip = false, held = false;
 
 	void add(int index) {
-		if (!SDL_IsGameController(index)) return;
+		if (!SDL_IsGameController(index) || !tv_pad::allow(index)) return;
 		for (auto &pad : pads)
 			if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad.get())) ==
 				SDL_JoystickGetDeviceInstanceID(index)) return;
@@ -158,8 +164,8 @@ struct Controls {
 			if (e.type == SDL_DROPFILE || e.type == SDL_DROPTEXT) SDL_free(e.drop.file);
 		}
 		auto keys = SDL_GetKeyboardState(nullptr);
-		skip = keys[SDL_SCANCODE_ESCAPE];
-		held = keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_F2];
+		skip = !tv_pad::private_session() && keys[SDL_SCANCODE_ESCAPE];
+		held = !tv_pad::private_session() && (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_F2]);
 		for (auto &p : pads) {
 			skip |= SDL_GameControllerGetButton(p.get(), SDL_CONTROLLER_BUTTON_START) != 0;
 			skip |= SDL_GameControllerGetButton(p.get(), SDL_CONTROLLER_BUTTON_A) != 0;
@@ -319,8 +325,7 @@ Result Player::pump(const Host &host)
 		}
 		return Result::Playing;
 	}
-	if (!skip && !s.failed && elapsed < duration + 250 && s.audioOut.device &&
-	    SDL_GetQueuedAudioSize(s.audioOut.device)) return Result::Playing;
+	if (!skip && !s.failed && elapsed < duration + 250 && s.audioOut.pending()) return Result::Playing;
 
 	auto result = skip ? Result::Skipped : s.failed ? Result::Unavailable : Result::Finished;
 	if (result != Result::Unavailable) host.trace(skip ? "skip-pressed" : "film-ended");

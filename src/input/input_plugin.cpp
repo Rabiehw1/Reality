@@ -14,6 +14,7 @@
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
 
 #include <SDL.h>
+#include "../../shared/tv_pad.h"
 #include "../startup_gate.h"
 
 #include "voice_recognition.h"
@@ -181,7 +182,7 @@ void open_pads()
 	}
 	for (int i = 0; i < SDL_NumJoysticks(); i++)
 	{
-		if (!SDL_IsGameController(i))
+		if (!SDL_IsGameController(i) || !tv_pad::allow(i))
 			continue;
 		SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
 		bool open = false;
@@ -447,7 +448,7 @@ EXPORT void CALL GetKeys(int port, BUTTONS *keys)
 	}
 	if (g_pads[port])
 		read_pad(port, g_pads[port], *keys);
-	if (port == 0)
+	if (port == 0 && !tv_pad::private_session())
 		read_keyboard(*keys);
 }
 

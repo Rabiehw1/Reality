@@ -26,6 +26,7 @@
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
 
 #include <SDL.h>
+#include "../../shared/tv_pad.h"
 #include "../startup_gate.h"
 #include <png.h>
 
@@ -701,10 +702,19 @@ int main(int argc, char **argv)
 	session::set_game(rom_path);
 	logf("game: %s", session::utf8(rom_path).c_str());
 
+	if (tv_pad::private_session()) {
+		SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+		SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+	}
 	if (!g_test.headless && SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0)
 		logf("error: SDL: %s", SDL_GetError());
 	if (g_test.headless)
 		SDL_Init(SDL_INIT_GAMECONTROLLER);
+	if (tv_pad::private_session()) {
+		SDL_EventState(SDL_KEYDOWN, SDL_IGNORE);
+		SDL_EventState(SDL_KEYUP, SDL_IGNORE);
+		SDL_EventState(SDL_TEXTINPUT, SDL_IGNORE);
+	}
 
 	const fs::path dir = exe_dir();
 	auto lib = [&](const char *name) { return dir / (std::string(name) + kLibExt); };
@@ -776,7 +786,7 @@ int main(int argc, char **argv)
 	if (!g_test.headless)
 		ConfigSaveFile();
 	set_bool("Video-Reality", "Headless", g_test.headless);
-	set_bool("Audio-Reality", "Silent", g_test.headless);
+	set_bool("Audio-Reality", "Silent", g_test.headless && !tv_pad::private_session());
 	// Open a replacement virtual pad even when the video plugin owns the
 	// paused menu and the core is not asking for input.
 	using RefreshControllers = void (CALL *)();
@@ -880,7 +890,7 @@ int main(int argc, char **argv)
 		using SetHookFn = void (*)(int (*)(unsigned));
 		if (auto set_hook = (SetHookFn)get_proc(plugins[0].handle, "RealitySetVIHook"))
 			set_hook(&vi_hook);
-		if (g_test.headless)
+		if (g_test.headless && !tv_pad::private_session())
 		{
 			int off = 0;
 			CoreDoCommand(M64CMD_CORE_STATE_SET, M64CORE_SPEED_LIMITER, &off);

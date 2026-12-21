@@ -45,6 +45,8 @@
 #include <SDL.h>
 #include "../startup_gate.h"
 #include <SDL_syswm.h>
+#include "../../shared/tv_pad.h"
+#include "../../shared/private_display.h"
 #include <SDL_vulkan.h>
 
 #include <windows.h>
@@ -461,12 +463,26 @@ bool init_windowed(Renderer &r)
 		log_message(M64MSG_ERROR, "could not start the video window in Vulkan mode");
 		return false;
 	}
-	const m64p_video_mode mode = g_settings.fullscreen ? M64VIDEO_FULLSCREEN : M64VIDEO_WINDOWED;
+	if (tv_pad::private_session()) {
+		MONITORINFOEXW tv {};
+		if (!private_tv::locate(tv) || !private_tv::guard()) return false;
+		g_settings.window_width = tv.rcMonitor.right - tv.rcMonitor.left;
+		g_settings.window_height = tv.rcMonitor.bottom - tv.rcMonitor.top;
+	}
+	const m64p_video_mode mode = !tv_pad::private_session() && g_settings.fullscreen ? M64VIDEO_FULLSCREEN : M64VIDEO_WINDOWED;
 	if (VidExt_SetVideoMode(g_settings.window_width, g_settings.window_height, 0, mode, M64VIDEOFLAG_SUPPORT_RESIZING) !=
 	    M64ERR_SUCCESS)
 	{
 		log_message(M64MSG_ERROR, "could not open the video window");
 		return false;
+	}
+	if (tv_pad::private_session()) {
+		SDL_Window *win = game_window();
+		SDL_SysWMinfo info {};
+		SDL_VERSION(&info.version);
+		if (!win) return false;
+		SDL_SetWindowBordered(win, SDL_FALSE);
+		if (!SDL_GetWindowWMInfo(win, &info) || !private_tv::place(info.info.win.window)) return false;
 	}
 	if (VidExt_SetCaption)
 		VidExt_SetCaption("Reality");
@@ -738,6 +754,7 @@ bool menu_requested()
 	bool down = false;
 	for (int i = 0; i < SDL_NumJoysticks(); i++)
 	{
+		if (!tv_pad::allow(i)) continue;
 		SDL_GameController *pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
 		if (!pad)
 			continue;
@@ -745,7 +762,7 @@ bool menu_requested()
 		down |= SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK) &&
 		        SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
 	}
-	const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+	const Uint8 *keys = tv_pad::private_session() ? nullptr : SDL_GetKeyboardState(nullptr);
 	down |= keys && keys[SDL_SCANCODE_ESCAPE];
 	const bool pressed = down && !was_down;
 	was_down = down;
@@ -756,6 +773,7 @@ bool any_pad_button_down()
 {
 	for (int i = 0; i < SDL_NumJoysticks(); i++)
 	{
+		if (!tv_pad::allow(i)) continue;
 		SDL_GameController *pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
 		if (!pad)
 			continue;
@@ -766,7 +784,7 @@ bool any_pad_button_down()
 			if (SDL_GameControllerGetAxis(pad, SDL_GameControllerAxis(a)) > 8000)
 				return true;
 	}
-	const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+	const Uint8 *keys = tv_pad::private_session() ? nullptr : SDL_GetKeyboardState(nullptr);
 	return keys && (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_ESCAPE] ||
 	                keys[SDL_SCANCODE_SPACE]);
 }
@@ -899,6 +917,8 @@ void run_menu(Renderer &r)
 		SDL_Event e;
 		while (SDL_PollEvent(&e))
 		{
+			if (tv_pad::private_session() && (e.type == SDL_TEXTINPUT || e.type == SDL_MOUSEWHEEL ||
+				e.type == SDL_KEYDOWN || e.type == SDL_KEYUP)) continue;
 			switch (e.type)
 			{
 			case SDL_QUIT: quit = true; break;
@@ -939,6 +959,7 @@ void run_menu(Renderer &r)
 			}
 			case SDL_CONTROLLERBUTTONDOWN:
 			{
+				if (!tv_pad::event_allowed(e.cbutton.which)) break;
 				const auto button = SDL_GameControllerButton(e.cbutton.button);
 				if (button != SDL_CONTROLLER_BUTTON_GUIDE)
 					if (const char *name = SDL_GameControllerGetStringForButton(button))
@@ -964,6 +985,7 @@ void run_menu(Renderer &r)
 				in.disconnected = true;
 				break;
 			case SDL_CONTROLLERAXISMOTION:
+				if (!tv_pad::event_allowed(e.caxis.which)) break;
 				if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
 				{
 					const int dir = e.caxis.value > 20000 ? 1 : e.caxis.value < -20000 ? -1 : 0;
@@ -1004,7 +1026,7 @@ void run_menu(Renderer &r)
 			int mx = 0, my = 0, ww = 0, wh = 0;
 			const Uint32 buttons = SDL_GetMouseState(&mx, &my);
 			SDL_GetWindowSize(win, &ww, &wh);
-			if (SDL_GetMouseFocus() == win && ww > 0 && wh > 0)
+			if (!tv_pad::private_session() && SDL_GetMouseFocus() == win && ww > 0 && wh > 0)
 			{
 				in.mouse_valid = true;
 				in.mouse_x = float(mx) * float(w) / float(ww);
@@ -1040,6 +1062,7 @@ void run_menu(Renderer &r)
 			set_core_state(M64CORE_SPEED_LIMITER, r.fast_forward ? 0 : 1);
 			break;
 		case Reality::MenuAction::Fullscreen:
+			if (tv_pad::private_session()) break;
 			set_core_state(M64CORE_VIDEO_MODE, state.fullscreen ? M64VIDEO_WINDOWED : M64VIDEO_FULLSCREEN);
 			break;
 		case Reality::MenuAction::None: break;

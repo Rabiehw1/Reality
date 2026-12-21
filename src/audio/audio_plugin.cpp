@@ -5,6 +5,7 @@
 // Copyright (C) 2026 Reality contributors. GPL-2.0-or-later.
 
 #include <SDL.h>
+#include "../../shared/tv_sound.h"
 #include "../startup_gate.h"
 
 #include <algorithm>
@@ -33,6 +34,7 @@ ptr_ConfigSetDefaultBool ConfigSetDefaultBool;
 ptr_ConfigGetParamInt ConfigGetParamInt;
 ptr_ConfigGetParamBool ConfigGetParamBool;
 
+tv_pcm::sink tv_sound;
 SDL_AudioDeviceID g_device = 0;
 int g_frequency = 33600;
 int g_system_type = SYSTEM_NTSC;
@@ -55,6 +57,7 @@ void log_message(int level, const char *fmt, ...)
 
 void close_device()
 {
+	tv_sound.stop();
 	if (g_device)
 	{
 		SDL_CloseAudioDevice(g_device);
@@ -70,6 +73,10 @@ void open_device()
 	close_device();
 	if (g_silent)
 		return;
+	if (tv_pcm::enabled()) {
+		if (!tv_sound.start(g_frequency * g_speed / 100)) log_message(M64MSG_ERROR, "Private TV audio unavailable");
+		return;
+	}
 	if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
 	{
 		log_message(M64MSG_ERROR, "audio: %s", SDL_GetError());
@@ -201,7 +208,7 @@ EXPORT void CALL AiLenChanged(void)
 		if (boot->active) return;
 	}
 	if (pending_open) open_device();
-	if (!g_device) return;
+	if (!g_device && !tv_pcm::enabled()) return;
 
 	// RDRAM holds 32-bit words in host order; each word is one stereo frame with the
 	// left sample in its upper half.
@@ -217,6 +224,10 @@ EXPORT void CALL AiLenChanged(void)
 	}
 
 	// Keep latency bounded: if more than ~200 ms is waiting, drop this buffer.
+	if (tv_pcm::enabled()) {
+		if (tv_sound.queued() < 48000 * 4 / 5) tv_sound.put(samples.data(), int(length));
+		return;
+	}
 	const Uint32 queued = SDL_GetQueuedAudioSize(g_device);
 	const Uint32 limit = Uint32(g_frequency) * 4 / 5;
 	if (queued < limit)
