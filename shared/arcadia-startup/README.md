@@ -7,8 +7,8 @@ defining `SDL2::SDL2`, then link the host to `Arcadia::Startup`.
 ## Host contract
 
 1. Construct a player for a local copy of Power On before graphics initialization.
-   The worker decodes the original 1280×720, 30 fps NV12 movie and its stereo
-   48 kHz soundtrack. It buffers at most five queued video frames.
+   The worker renders 1280×720 RGBA at 30 fps and decodes the original stereo
+   48 kHz soundtrack. The NV12 movie path remains available as a fallback. It buffers at most five queued video frames.
 2. Call `pump` from the SDL event thread after creating the game window and renderer.
    Supply a frame presenter, logger, volume from 0 to 100, and an optional launcher
    cover handle. The presenter receives borrowed RGBA bytes or null for a black

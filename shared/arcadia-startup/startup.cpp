@@ -13,6 +13,7 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <wrl/client.h>
+#include "ArcadiaRenderer.h"
 #include <SDL.h>
 
 namespace arcadia::startup {
@@ -191,7 +192,7 @@ struct Player::Stream {
 	{
 		Decoder decoder;
 		ComPtr<IMFSourceReader> sound, video;
-		if (!decoder.reader(file, false, &sound) || !decoder.reader(file, true, &video))
+		if (!decoder.reader(file, false, &sound))
 			return false;
 		bool end = false;
 		while (!end && !cancel && audio.size() < pcmSize)
@@ -207,8 +208,7 @@ struct Player::Stream {
 		std::error_code ec;
 		ComPtr<IMFSourceReader> second;
 		int limit = 120;
-		if (fs::is_regular_file(opening, ec) && decoder.reader(opening, false, &sound)
-			&& decoder.reader(opening, true, &second)) {
+		if (fs::is_regular_file(opening, ec) && decoder.reader(opening, false, &sound)) {
 			constexpr size_t total = rate * 4 * 9;
 			while (!end && !cancel && audio.size() < total)
 				if (!sample(sound.Get(), MF_SOURCE_READER_FIRST_AUDIO_STREAM, audio, end))
@@ -220,18 +220,34 @@ struct Player::Stream {
 			audio.resize(limit == 270 ? total : pcmSize);
 			sound.Reset();
 		}
+		arcadia_intro::Renderer renderer;
+		const bool live = !cancel && renderer.start(file, arcadia_intro::PowerOn,
+			limit == 270 ? &arcadia_intro::Reality : nullptr, width, height);
+		if (!live && !cancel) {
+			if (!decoder.reader(file, true, &video)) return false;
+			if (limit == 270 && !decoder.reader(opening, true, &second)) {
+				limit = 120;
+				lengthMs = 4000;
+				audio.resize(pcmSize);
+			}
+		}
 		end = false;
 		for (int count = 0; count < limit && !cancel;) {
-			if (count == 120 && second.Get()) {
-				video = std::move(second);
-				end = false;
-			}
-			if (end) return false;
 			Bytes frame;
-			if (!sample(video.Get(), MF_SOURCE_READER_FIRST_VIDEO_STREAM, frame, end))
-				return false;
-			if (frame.empty()) continue;
-			if (frame.size() != width * height * 3 / 2) return false;
+			if (live) {
+				frame.resize(width * height * 4);
+				if (!renderer.draw(count, frame.data())) return false;
+			} else {
+				if (count == 120 && second.Get()) {
+					video = std::move(second);
+					end = false;
+				}
+				if (end) return false;
+				if (!sample(video.Get(), MF_SOURCE_READER_FIRST_VIDEO_STREAM, frame, end))
+					return false;
+				if (frame.empty()) continue;
+				if (frame.size() != width * height * 3 / 2) return false;
+			}
 			std::unique_lock<std::mutex> lock(mutex);
 			space.wait(lock, [this] { return cancel || frames.size() < 5; });
 			if (cancel) return true;
@@ -308,9 +324,10 @@ Result Player::pump(const Host &host)
 		}
 		if (frame.empty()) return Result::Playing;
 		s.space.notify_one();
-		if (SDL_ConvertPixels(width, height, SDL_PIXELFORMAT_NV12, frame.data(), width,
-		                      SDL_PIXELFORMAT_RGBA32, s.pixels.data(), width * 4) < 0 ||
-		    !host.present(host.context, s.pixels.data(), width, height)) return Result::Unavailable;
+		if (frame.size() == width * height * 4) s.pixels.swap(frame);
+		else if (SDL_ConvertPixels(width, height, SDL_PIXELFORMAT_NV12, frame.data(), width,
+		                      SDL_PIXELFORMAT_RGBA32, s.pixels.data(), width * 4) < 0) return Result::Unavailable;
+		if (!host.present(host.context, s.pixels.data(), width, height)) return Result::Unavailable;
 		if (!s.start)
 		{
 			if (!s.audioOut.start(s.audio, host.volume)) host.trace("audio-unavailable");
