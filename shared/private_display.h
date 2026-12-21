@@ -75,7 +75,11 @@ namespace private_tv {
     if (!hwnd || !locate(tv)) return false;
     auto r = tv.rcMonitor;
     SetWindowLongPtrW(hwnd, GWL_STYLE, (GetWindowLongPtrW(hwnd, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
-    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+    // Arcadia deliberately excludes tool windows when looking for the game.
+    // NOACTIVATE keeps the game out of the foreground without that flag.
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                      (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & ~(WS_EX_APPWINDOW | WS_EX_TOOLWINDOW)) |
+                      WS_EX_NOACTIVATE);
     return SetWindowPos(hwnd, HWND_TOPMOST, r.left, r.top, r.right-r.left, r.bottom-r.top,
                         SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW) != FALSE;
   }
