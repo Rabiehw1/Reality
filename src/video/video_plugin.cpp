@@ -345,6 +345,7 @@ public:
 
 struct Renderer
 {
+	private_tv::ActivationGuard activation;
 	std::unique_ptr<CoreWSIPlatform> platform;
 	std::unique_ptr<Vulkan::WSI> wsi;            // windowed
 	std::unique_ptr<Vulkan::Context> context;    // headless
@@ -465,7 +466,7 @@ bool init_windowed(Renderer &r)
 	}
 	if (tv_pad::private_session()) {
 		MONITORINFOEXW tv {};
-		if (!private_tv::locate(tv) || !private_tv::guard()) return false;
+		if (!private_tv::locate(tv) || !r.activation.install()) return false;
 		g_settings.window_width = tv.rcMonitor.right - tv.rcMonitor.left;
 		g_settings.window_height = tv.rcMonitor.bottom - tv.rcMonitor.top;
 	}

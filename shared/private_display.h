@@ -56,10 +56,20 @@ namespace private_tv {
     }
     return CallNextHookEx(nullptr, code, w, l);
   }
-  inline bool guard() {
-    static thread_local HHOOK hook = SetWindowsHookExW(WH_CBT, passive, nullptr, GetCurrentThreadId());
-    return hook != nullptr;
-  }
+  // This callback lives in reality-video.dll. Remove it on every renderer
+  // teardown, including initialization failures, before the DLL is unloaded.
+  class ActivationGuard {
+    HHOOK hook = nullptr;
+  public:
+    ActivationGuard() = default;
+    ActivationGuard(const ActivationGuard &) = delete;
+    ActivationGuard &operator=(const ActivationGuard &) = delete;
+    ~ActivationGuard() { if (hook) UnhookWindowsHookEx(hook); }
+    bool install() {
+      if (!hook) hook = SetWindowsHookExW(WH_CBT, passive, nullptr, GetCurrentThreadId());
+      return hook != nullptr;
+    }
+  };
   inline bool place(HWND hwnd) {
     MONITORINFOEXW tv {};
     if (!hwnd || !locate(tv)) return false;
